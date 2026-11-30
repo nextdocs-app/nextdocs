@@ -32,10 +32,10 @@
 	</scm>
 	<properties>
 		<java.version>25</java.version>
-		<bucket4j.version>8.22.0</bucket4j.version>
+		<bucket4j.version>8.23.0</bucket4j.version>
 		<jjwt.version>0.13.0</jjwt.version>
 		<!-- springdoc 3.x supports Spring Boot 4 -->
-		<springdoc.version>3.2.0</springdoc.version>
+		<springdoc.version>3.2.1</springdoc.version>
 		<!-- The Spring Boot BOM does not manage jacoco (unlike surefire/compiler);
 		     unpinned, Maven resolves the newest release it can reach. -->
 		<jacoco.version>0.8.16</jacoco.version>
@@ -219,7 +219,7 @@
 			<plugin>
 				<groupId>com.diffplug.spotless</groupId>
 				<artifactId>spotless-maven-plugin</artifactId>
-				<version>3.11.0</version>
+				<version>3.12.0</version>
 				<configuration>
 					<java>
 						<includes>
