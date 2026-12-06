@@ -11,6 +11,7 @@ jest.mock('@blocknote/react', () => {
           mount: jest.fn(),
           unmount: jest.fn(),
           isEditable: true,
+          getExtension: jest.fn(() => ({ selectThread: jest.fn() })),
           onChange: jest.fn(() => jest.fn()),
         }),
         deps
@@ -243,7 +244,11 @@ jest.mock('@blocknote/core', () => {
 });
 
 jest.mock('@blocknote/core/comments', () => ({
-  CommentsExtension: jest.fn(() => ({})),
+  // EditorContent calls the extension's static selectThread for a ?comment= link.
+  CommentsExtension: Object.assign(
+    jest.fn(() => ({})),
+    { selectThread: jest.fn() }
+  ),
   ThreadStore: class ThreadStore {
     constructor(public auth: unknown) {}
   },
@@ -828,6 +833,143 @@ describe('Editor Component', () => {
     render(<Editor />);
 
     expect(screen.getByRole('button', { name: /open comments sidebar/i })).toBeInTheDocument();
+  });
+
+  it('opens the comments sidebar for a comment deep link', () => {
+    const selectThread = jest.fn();
+    (useSearchParams as jest.Mock).mockReturnValue({
+      get: (key: string) => (key === 'comment' ? 'thread-1' : null),
+      toString: () => 'comment=thread-1',
+    });
+    (useCreateBlockNote as jest.Mock).mockReturnValue({
+      document: [{ content: [{ type: 'text', text: 'hello' }] }],
+      focus: jest.fn(),
+      getExtension: jest.fn(() => ({ selectThread })),
+    });
+
+    render(<Editor />);
+
+    expect(screen.getByRole('complementary', { name: 'Document comments' })).toBeInTheDocument();
+    expect(selectThread).toHaveBeenCalledWith('thread-1');
+  });
+
+  it('does not reselect a consumed deep-linked comment thread when toggling comments UI', async () => {
+    const user = userEvent.setup();
+    const selectThread = jest.fn();
+    const previousImpl = (useCreateBlockNote as jest.Mock).getMockImplementation();
+    try {
+      (useSearchParams as jest.Mock).mockReturnValue({
+        get: (key: string) => (key === 'comment' ? 'thread-1' : null),
+        toString: () => 'comment=thread-1',
+      });
+      (useAuth as jest.Mock).mockReturnValue({
+        isAuthenticated: true,
+        accessToken: 'token',
+        user: { id: 'user-1', email: 'user@example.com', displayName: 'User' },
+      });
+      (useDocument as jest.Mock).mockReturnValue({
+        documentId: 'test-doc-id',
+        ydoc: mockYdoc,
+        meta: { ...mockMeta, title: 'Versioned document' },
+        accessLevel: 'EDIT',
+        isReadOnly: false,
+        isRealtimeConnected: true,
+        realtimeProvider: { on: jest.fn(), off: jest.fn(), awareness: null },
+        errorState: null,
+        isLoading: false,
+        error: null,
+        updateMeta: mockUpdateMeta,
+      });
+      (useCreateBlockNote as jest.Mock).mockReturnValue({
+        document: [{ content: [{ type: 'text', text: 'hello' }] }],
+        focus: jest.fn(),
+        mount: jest.fn(),
+        unmount: jest.fn(),
+        isEditable: true,
+        onChange: jest.fn(() => jest.fn()),
+        getExtension: jest.fn(() => ({ selectThread })),
+      });
+
+      render(<Editor />);
+      expect(selectThread).toHaveBeenCalledTimes(1);
+      expect(selectThread).toHaveBeenCalledWith('thread-1');
+
+      await user.click(screen.getByRole('button', { name: 'More document actions' }));
+      await user.click(screen.getByRole('menuitem', { name: /Version history/ }));
+      expect(screen.getByTestId('version-history-rail')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Close version history' }));
+      await waitFor(() => {
+        expect(screen.queryByTestId('version-history-rail')).not.toBeInTheDocument();
+      });
+
+      expect(selectThread).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previousImpl) {
+        (useCreateBlockNote as jest.Mock).mockImplementation(previousImpl);
+      }
+    }
+  });
+
+  it('keeps a pending comment deep link until comments UI is enabled', () => {
+    const selectThread = jest.fn();
+    const previousImpl = (useCreateBlockNote as jest.Mock).getMockImplementation();
+    try {
+      (useCreateBlockNote as jest.Mock).mockReturnValue({
+        document: [{ content: [{ type: 'text', text: 'hello' }] }],
+        focus: jest.fn(),
+        getExtension: jest.fn(() => ({ selectThread })),
+      });
+      (useSearchParams as jest.Mock).mockReturnValue({
+        get: (key: string) => (key === 'comment' ? 'thread-1' : null),
+        toString: () => 'comment=thread-1',
+      });
+      (useDocument as jest.Mock).mockReturnValue({
+        documentId: 'test-doc-id',
+        ydoc: mockYdoc,
+        meta: mockMeta,
+        accessLevel: 'VIEW',
+        isReadOnly: true,
+        isRealtimeConnected: false,
+        realtimeProvider: null,
+        errorState: null,
+        isLoading: false,
+        error: null,
+        updateMeta: mockUpdateMeta,
+      });
+
+      const { rerender } = render(<Editor />);
+      expect(selectThread).not.toHaveBeenCalled();
+
+      (useSearchParams as jest.Mock).mockReturnValue({
+        get: (key: string) => (key === 'comment' ? 'thread-2' : null),
+        toString: () => 'comment=thread-2',
+      });
+      rerender(<Editor />);
+      expect(selectThread).not.toHaveBeenCalled();
+
+      (useDocument as jest.Mock).mockReturnValue({
+        documentId: 'test-doc-id',
+        ydoc: mockYdoc,
+        meta: mockMeta,
+        accessLevel: 'COMMENT',
+        isReadOnly: true,
+        isRealtimeConnected: false,
+        realtimeProvider: null,
+        errorState: null,
+        isLoading: false,
+        error: null,
+        updateMeta: mockUpdateMeta,
+      });
+      rerender(<Editor />);
+
+      expect(selectThread).toHaveBeenCalledTimes(1);
+      expect(selectThread).toHaveBeenCalledWith('thread-2');
+    } finally {
+      if (previousImpl) {
+        (useCreateBlockNote as jest.Mock).mockImplementation(previousImpl);
+      }
+    }
   });
 
   it('should hide comments from a view-only guest', () => {

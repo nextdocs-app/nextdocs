@@ -368,6 +368,7 @@ export function EditorContent({
   accessToken,
   commentsUiEnabled,
   commentsSidebarOpen,
+  initialCommentThreadId,
   commentsFilter,
   commentsSort,
   onCommentsFilterChange,
@@ -397,6 +398,8 @@ export function EditorContent({
   accessToken: string | null;
   commentsUiEnabled: boolean;
   commentsSidebarOpen: boolean;
+  /** Thread id from a notification link; selected once the editor exists. */
+  initialCommentThreadId?: string;
   commentsFilter: CommentsFilter;
   commentsSort: CommentsSort;
   onCommentsFilterChange: (filter: CommentsFilter) => void;
@@ -815,6 +818,25 @@ export function EditorContent({
     // keeps exhaustive-deps honest without ever rebuilding the editor.
     [documentId, ydoc, uploadFile, resolveFileUrl]
   );
+
+  const appliedInitialCommentRef = useRef<{
+    editor: typeof editor;
+    threadId: string;
+  } | null>(null);
+
+  // A notification email links to `?comment=<threadId>`. The sidebar can open on a
+  // thread the editor has not drawn yet, so select by id instead of waiting for a mark.
+  useEffect(() => {
+    if (!commentsUiEnabled || !initialCommentThreadId) {
+      return;
+    }
+    const applied = appliedInitialCommentRef.current;
+    if (applied?.editor === editor && applied.threadId === initialCommentThreadId) {
+      return;
+    }
+    appliedInitialCommentRef.current = { editor, threadId: initialCommentThreadId };
+    editor.getExtension(CommentsExtension)?.selectThread(initialCommentThreadId);
+  }, [commentsUiEnabled, editor, initialCommentThreadId]);
 
   // A fresh factory per editor/config keeps its abort controller scoped to this
   // document; `mentionConfig` is memoized so a token refresh does not rebuild it.

@@ -32,6 +32,7 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
     effectiveOfflineSelectedDocumentId ?? fixedDocumentId ?? routeDocumentId ?? '';
   const searchParamsString = searchParams.toString();
   const isSharedDocument = searchParams.get('share') === '1';
+  const linkedCommentThreadId = searchParams.get('comment') ?? undefined;
   const { isAuthenticated, accessToken, user } = useAuth();
   const { isOnline } = useNetworkStatus();
   const {
@@ -55,7 +56,7 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
     restore,
   } = useDocument(effectiveDocumentId, { isSharedDocument });
   const [showLoading, setShowLoading] = useState(false);
-  const [showCommentsSidebar, setShowCommentsSidebar] = useState(false);
+  const [showCommentsSidebar, setShowCommentsSidebar] = useState(Boolean(linkedCommentThreadId));
   const [versionHistoryDocumentId, setVersionHistoryDocumentId] = useState<string | null>(null);
   const [versionHistoryActionsTarget, setVersionHistoryActionsTarget] =
     useState<HTMLDivElement | null>(null);
@@ -163,6 +164,12 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
   const isVersionHistoryOpen = versionHistoryDocumentId === documentId;
   const isCommentsSidebarOpen =
     showCommentsButton && !isVersionHistoryOpen ? showCommentsSidebar : false;
+
+  useEffect(() => {
+    if (linkedCommentThreadId) {
+      setShowCommentsSidebar(true);
+    }
+  }, [linkedCommentThreadId]);
 
   const handleVersionHistoryToggle = useCallback(() => {
     const opening = versionHistoryDocumentId !== documentId;
@@ -320,6 +327,7 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
           accessToken={accessToken}
           commentsUiEnabled={showCommentsButton && !isVersionHistoryOpen}
           commentsSidebarOpen={isCommentsSidebarOpen}
+          initialCommentThreadId={linkedCommentThreadId}
           commentsFilter={commentsFilter}
           commentsSort={commentsSort}
           onCommentsFilterChange={setCommentsFilter}
