@@ -1,5 +1,6 @@
 package com.nextdocs.api.workspace.service;
 
+import com.nextdocs.api.common.mail.EmailTemplates;
 import com.nextdocs.api.workspace.entity.WorkspaceInvite;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -84,7 +85,7 @@ public class SmtpWorkspaceInviteNotifier implements WorkspaceInviteNotifier {
         String subject = "You have been invited to join "
                 + workspaceName.replaceAll("\\p{Cntrl}+", " ").strip();
         String plainBody = """
-                Hello,
+                Hi,
 
                 You have been invited to join %s on NextDocs.
 
@@ -92,12 +93,15 @@ public class SmtpWorkspaceInviteNotifier implements WorkspaceInviteNotifier {
 
                 This link is personal to this address and works only once.
                 """.formatted(workspaceName, invitationUrl);
-        String htmlBody = """
-                <p>Hello,</p>
-                <p>You have been invited to join <strong>%s</strong> on NextDocs.</p>
-                <p><a href="%s">Accept the invitation</a></p>
-                <p>This link is personal to this address and works only once.</p>
-                """.formatted(HtmlUtils.htmlEscape(workspaceName), invitationUrl);
+        String bodyHtml = """
+                <p style="margin:0 0 12px 0;color:#52525b;font-size:14px;">Hi,</p>
+                <p style="margin:0;color:#18181b;">You have been invited to join <strong>%s</strong> on NextDocs.</p>
+                """.formatted(HtmlUtils.htmlEscape(workspaceName));
+        String htmlBody = EmailTemplates.card(
+                bodyHtml,
+                "Accept the invitation",
+                invitationUrl,
+                "This link is personal to this address and works only once.");
 
         return mimeMessage -> {
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, StandardCharsets.UTF_8.name());
