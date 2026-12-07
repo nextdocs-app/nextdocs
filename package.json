@@ -28,11 +28,11 @@
     "prepare": "husky"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "husky": "^9.0.0",
     "jsdom": "^31.0.1",
-    "lint-staged": "^17.6.1",
-    "prettier": "^3.10.1",
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.2",
     "turbo": "^2"
   }
 }
