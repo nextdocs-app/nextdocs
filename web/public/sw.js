@@ -13,7 +13,7 @@
 // Cache layout revision, not the app version: it is the number of times the
 // cache contract has changed incompatibly, so existing names must not change
 // while the same schema is in use.
-const CACHE_SCHEMA = 6;
+const CACHE_SCHEMA = 7;
 const PAGE_CACHE = `nextdocs-v${CACHE_SCHEMA}-pages`;
 const ASSET_CACHE = `nextdocs-v${CACHE_SCHEMA}-assets`;
 // Install-discovered shell assets live apart from the runtime asset cache so a
