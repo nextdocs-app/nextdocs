@@ -1,15 +1,14 @@
 package com.nextdocs.api.workspace.service;
 
+import com.nextdocs.api.common.mail.MailRelayConfigured;
+import com.nextdocs.api.common.mail.MailRelayNotConfigured;
 import java.util.concurrent.Executor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Condition;
-import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
@@ -20,11 +19,9 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
  * <p>Invitations exist only as emails — the API never returns the signup link — so
  * without a relay the service has nowhere to send them and answers 503. A relay counts
  * as configured only when the host has content, because container runs pass an empty
- * `SPRING_MAIL_HOST` through when nothing is set. The fallback is
- * a bean method below the SMTP one on purpose: a missing-bean condition only sees
- * definitions registered so far, and bean methods of one configuration class are
- * registered in declaration order. A scanned {@code @Component} fallback would make the
- * choice depend on scan order instead.
+ * `SPRING_MAIL_HOST` through when nothing is set. The fallback uses the inverse relay
+ * condition rather than relying on bean-method declaration order, and still yields to an
+ * explicitly supplied notifier.
  */
 @Configuration
 public class WorkspaceInviteNotifierConfig {
@@ -58,21 +55,9 @@ public class WorkspaceInviteNotifierConfig {
     }
 
     @Bean
+    @Conditional(MailRelayNotConfigured.class)
     @ConditionalOnMissingBean(WorkspaceInviteNotifier.class)
     public MailDisabledWorkspaceInviteNotifier mailDisabledWorkspaceInviteNotifier() {
         return new MailDisabledWorkspaceInviteNotifier();
-    }
-
-    /**
-     * Matches only a relay host with content. `@ConditionalOnProperty` reads an empty
-     * value as present, which would wire an SMTP sender pointed at nowhere.
-     */
-    static final class MailRelayConfigured implements Condition {
-
-        @Override
-        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            String host = context.getEnvironment().getProperty("spring.mail.host", "");
-            return !host.isBlank();
-        }
     }
 }

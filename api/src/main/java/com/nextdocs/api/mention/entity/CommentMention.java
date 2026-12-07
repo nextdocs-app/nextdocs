@@ -26,12 +26,13 @@ import org.hibernate.annotations.OnDeleteAction;
 
 /**
  * One person mentioned in one comment. The comment body remains the content; this row
- * is the derived index a future notification worker scans.
+ * is the derived index the notification worker scans.
  *
  * <p>Only authenticated comment authors produce rows: an anonymous share-link comment
  * has no actor to attribute and must not be able to notify workspace members.
- * {@code notifiedAt} stays null until delivery, so editing a comment that keeps the
- * same mention does not enqueue it twice.
+ * {@code notifiedAt} is set when delivery reaches a terminal outcome, in the same
+ * transaction as the delivery record; retries leave it null. An edit that keeps the
+ * same mention therefore does not enqueue it twice.
  */
 @Entity
 @Table(

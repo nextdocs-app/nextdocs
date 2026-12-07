@@ -31,7 +31,8 @@ import org.hibernate.annotations.OnDeleteAction;
  * notified. Two cases insert with {@code notifiedAt} already set because there is no
  * edit to notify about: a search reindex repairs an index rather than an edit, and a
  * document whose share link allows EDIT is anonymously writable, so its body has no
- * author to attribute (see {@code MentionService.reconcileDocumentMentions}).
+ * author to attribute (see {@code MentionService.reconcileDocumentMentions}). The
+ * worker sets it when delivery reaches a terminal outcome; retries leave it null.
  */
 @Entity
 @Table(

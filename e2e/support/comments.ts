@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 import { editor } from './session';
 
 /** Selects the whole block, opens the composer and submits the first comment. */
-export async function createThread(page: Page, body: string): Promise<void> {
+export async function createThread(page: Page, body: string, mention?: string): Promise<void> {
   const editable = editor(page);
   await editable.click();
   await page.keyboard.press('Control+a');
@@ -11,7 +11,12 @@ export async function createThread(page: Page, body: string): Promise<void> {
 
   const composer = page.locator('.bn-comment-editor [contenteditable="true"]').first();
   await composer.click();
-  await page.keyboard.type(body);
+  await page.keyboard.type(mention ? `${body} @${mention}` : body);
+  if (mention) {
+    const option = page.locator('[role="option"]').filter({ hasText: mention }).first();
+    await expect(option).toBeVisible();
+    await option.click();
+  }
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
 
   // The mark is applied by the realtime service, not by the composer.
