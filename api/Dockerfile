@@ -15,6 +15,13 @@ CMD ["mvn", "spring-boot:run"]
 
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
-COPY --from=build /app/target/app.jar app.jar
+RUN apk add --no-cache su-exec \
+    && addgroup -S -g 1001 nextdocs \
+    && adduser -S -u 1001 -G nextdocs nextdocs
+COPY --from=build --chown=nextdocs:nextdocs /app/target/app.jar app.jar
+RUN mkdir -p /app/data/attachments && chown -R nextdocs:nextdocs /app/data
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Bind-mounted attachment directories start root-owned on fresh Linux hosts; ensure
+# ownership of the root and any descendants before dropping privileges so the JVM never
+# runs as root.
+ENTRYPOINT ["sh", "-c", "set -e; if [ \"$(id -u)\" = \"0\" ]; then dir=\"${ATTACHMENT_STORAGE_PATH:-/app/data/attachments}\"; mkdir -p \"$dir\"; find \"$dir\" \\( ! -user nextdocs -o ! -group nextdocs \\) -exec chown -h nextdocs:nextdocs {} +; exec su-exec nextdocs java -jar app.jar \"$@\"; else exec java -jar app.jar \"$@\"; fi", "nextdocs-api"]

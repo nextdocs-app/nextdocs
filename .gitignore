@@ -11,6 +11,9 @@ node_modules/
 .env.*.local
 config.json
 
+# Production local bind-mount fallback
+data/
+
 # Turbo
 .turbo
 

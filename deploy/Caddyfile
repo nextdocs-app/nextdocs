@@ -1,0 +1,32 @@
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# Match or exceed API ATTACHMENT_MAX_REQUEST_SIZE (default 30MB).
+	request_body {
+		max_size {$CADDY_MAX_REQUEST_SIZE:35MB}
+	}
+
+	# Internal service endpoints are reachable only over the Docker network.
+	@internal path /api/v1/internal /api/v1/internal/*
+	handle @internal {
+		respond 404
+	}
+
+	@api path /api/v1/*
+	handle @api {
+		reverse_proxy nextdocs-api:8080
+	}
+
+	handle_path /realtime/* {
+		reverse_proxy nextdocs-realtime:1234
+	}
+
+	handle {
+		reverse_proxy nextdocs-web:3000
+	}
+}

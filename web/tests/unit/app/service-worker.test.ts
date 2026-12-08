@@ -353,12 +353,17 @@ describe('service worker', () => {
     await expect(response.text()).resolves.toBe('offline page');
   });
 
-  it('never caches API, share, or HMR requests', async () => {
+  it('never caches API, realtime, share, or HMR requests', async () => {
     const worker = createWorker();
-    const paths = ['/api/v1/documents', '/share/secret-token', '/_next/webpack-hmr'];
+    const requests = [
+      new FakeRequest('/api/v1/documents'),
+      new FakeRequest('/realtime/api/ws/v1/nextdocs', { mode: 'navigate' }),
+      new FakeRequest('/share/secret-token'),
+      new FakeRequest('/_next/webpack-hmr'),
+    ];
 
-    for (const path of paths) {
-      const event = fetchEvent(new FakeRequest(path));
+    for (const request of requests) {
+      const event = fetchEvent(request);
       worker.listeners.get('fetch')?.(event);
       expect(event.respondWith).not.toHaveBeenCalled();
     }

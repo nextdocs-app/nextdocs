@@ -12,6 +12,12 @@ RUN pnpm install --frozen-lockfile --filter web
 
 FROM base AS builder
 WORKDIR /app
+# Next.js inlines NEXT_PUBLIC_* into the client bundle at build time. Keep empty
+# defaults so CI builds without args, while production passes public origin URLs.
+ARG NEXT_PUBLIC_API_URL=
+ARG NEXT_PUBLIC_REALTIME_URL=
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV NEXT_PUBLIC_REALTIME_URL=${NEXT_PUBLIC_REALTIME_URL}
 # We copy the base config to the root directory to support the build process.
 COPY --from=deps /app/ ./
 COPY tsconfig.base.json /app/tsconfig.base.json
