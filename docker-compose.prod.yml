@@ -1,0 +1,179 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:?APP_DOMAIN must be set}
+      - CADDY_MAX_REQUEST_SIZE=${CADDY_MAX_REQUEST_SIZE:-35MB}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_DIR:-./data}/caddy/data:/data
+      - ${DATA_DIR:-./data}/caddy/config:/config
+    depends_on:
+      nextdocs-web:
+        condition: service_healthy
+      nextdocs-api:
+        condition: service_healthy
+      nextdocs-realtime:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+  nextdocs-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-nextdocs}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-nextdocs}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=validate
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
+      - JWT_ACCESS_EXPIRY_MS=${JWT_ACCESS_EXPIRY_MS:-900000}
+      - JWT_REFRESH_EXPIRY_MS=${JWT_REFRESH_EXPIRY_MS:-604800000}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
+      - COOKIE_SECURE=${COOKIE_SECURE:-true}
+      - ATTACHMENT_STORAGE_PATH=/app/data/attachments
+      - ATTACHMENT_MAX_FILE_SIZE=${ATTACHMENT_MAX_FILE_SIZE:-25MB}
+      - ATTACHMENT_MAX_STORAGE_PER_USER=${ATTACHMENT_MAX_STORAGE_PER_USER:-2GB}
+      - ATTACHMENT_MAX_REQUEST_SIZE=${ATTACHMENT_MAX_REQUEST_SIZE:-30MB}
+      - ATTACHMENT_URL_TTL=${ATTACHMENT_URL_TTL:-20m}
+      - ATTACHMENT_SIGNING_SECRET=${ATTACHMENT_SIGNING_SECRET:?ATTACHMENT_SIGNING_SECRET must be set}
+      - ATTACHMENT_PUBLIC_BASE_URL=${ATTACHMENT_PUBLIC_BASE_URL:-}
+      - APP_WEB_BASE_URL=${APP_WEB_BASE_URL:?APP_WEB_BASE_URL must be set}
+      - YHUB_BASE_URL=http://nextdocs-realtime:1234
+      - YHUB_WS_URL=${YHUB_WS_URL:-wss://${APP_DOMAIN:?APP_DOMAIN must be set}/realtime/api/ws/v1/nextdocs}
+      - YHUB_SERVICE_TOKEN=${YHUB_SERVICE_TOKEN:?YHUB_SERVICE_TOKEN must be set}
+      - YHUB_PURGE_ENABLED=${YHUB_PURGE_ENABLED:-true}
+      - YHUB_PURGE_INTERVAL_MS=${YHUB_PURGE_INTERVAL_MS:-30000}
+      - RATE_LIMIT_TRUSTED_PROXIES=${RATE_LIMIT_TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16,127.0.0.1/32,::1/128}
+      - SPRING_MAIL_HOST
+      - SPRING_MAIL_PORT=${SPRING_MAIL_PORT:-587}
+      - SPRING_MAIL_USERNAME=${SPRING_MAIL_USERNAME:-}
+      - SPRING_MAIL_PASSWORD=${SPRING_MAIL_PASSWORD:-}
+      - SPRING_MAIL_SMTP_STARTTLS=${SPRING_MAIL_SMTP_STARTTLS:-true}
+      - SPRING_MAIL_SMTP_SSL_CHECK_SERVER_IDENTITY=${SPRING_MAIL_SMTP_SSL_CHECK_SERVER_IDENTITY:-true}
+      - SPRING_MAIL_SMTP_AUTH=${SPRING_MAIL_SMTP_AUTH:-false}
+      - APP_MAIL_FROM=${APP_MAIL_FROM:-NextDocs <no-reply@localhost>}
+      - SPRINGDOC_API_DOCS_ENABLED=${SPRINGDOC_API_DOCS_ENABLED:-false}
+      - SPRINGDOC_SWAGGER_UI_ENABLED=${SPRINGDOC_SWAGGER_UI_ENABLED:-false}
+      - SEARCH_ENABLED=${SEARCH_ENABLED:-true}
+      - SEARCH_LANGUAGE=${SEARCH_LANGUAGE:-english}
+      - SEARCH_MAX_CONTENT_BYTES=${SEARCH_MAX_CONTENT_BYTES:-262144}
+      - SEARCH_MAX_QUERY_LENGTH=${SEARCH_MAX_QUERY_LENGTH:-200}
+      - SEARCH_MAX_PAGE_SIZE=${SEARCH_MAX_PAGE_SIZE:-50}
+      - SEARCH_STATEMENT_TIMEOUT_MS=${SEARCH_STATEMENT_TIMEOUT_MS:-3000}
+      - SEARCH_MAX_VERIFICATION_AGE=${SEARCH_MAX_VERIFICATION_AGE:-24h}
+      - SEARCH_RECONCILE_INTERVAL_MS=${SEARCH_RECONCILE_INTERVAL_MS:-600000}
+      - SEARCH_RECONCILE_INITIAL_DELAY_MS=${SEARCH_RECONCILE_INITIAL_DELAY_MS:-30000}
+      - SEARCH_MAX_REINDEX_DOCS=${SEARCH_MAX_REINDEX_DOCS:-50}
+    volumes:
+      - ${DATA_DIR:-./data}/attachments:/app/data/attachments
+    stop_grace_period: 35s
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+  nextdocs-realtime:
+    build:
+      context: .
+      dockerfile: realtime/Dockerfile
+    environment:
+      - PORT=1234
+      - REDIS=redis://redis:6379
+      - REDIS_PREFIX=${REDIS_PREFIX:-yhub}
+      - POSTGRES=postgres://${POSTGRES_USER:-nextdocs}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${YHUB_POSTGRES_DB:-nextdocs_yhub}
+      - API_BASE_URL=http://nextdocs-api:8080
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
+      - YHUB_SERVICE_TOKEN=${YHUB_SERVICE_TOKEN:?YHUB_SERVICE_TOKEN must be set}
+      - CORS_ORIGIN=${CORS_ORIGIN:?CORS_ORIGIN must be set}
+      - SEARCH_MAX_CONTENT_BYTES=${SEARCH_MAX_CONTENT_BYTES:-262144}
+      - SEARCH_MAX_REINDEX_DOCS=${SEARCH_MAX_REINDEX_DOCS:-50}
+    stop_grace_period: 12s
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:1234/api/health/v1').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+  nextdocs-web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL must be set}
+        NEXT_PUBLIC_REALTIME_URL: ${NEXT_PUBLIC_REALTIME_URL:?NEXT_PUBLIC_REALTIME_URL must be set}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru
+    volumes:
+      - ${DATA_DIR:-./data}/redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-nextdocs}
+      - POSTGRES_USER=${POSTGRES_USER:-nextdocs}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/02-yhub.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-nextdocs} -d ${POSTGRES_DB:-nextdocs}']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - nextdocs-internal
+
+networks:
+  nextdocs-internal:
+    driver: bridge

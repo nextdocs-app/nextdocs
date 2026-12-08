@@ -13,7 +13,7 @@
 // Cache layout revision, not the app version: it is the number of times the
 // cache contract has changed incompatibly, so existing names must not change
 // while the same schema is in use.
-const CACHE_SCHEMA = 7;
+const CACHE_SCHEMA = 8;
 const PAGE_CACHE = `nextdocs-v${CACHE_SCHEMA}-pages`;
 const ASSET_CACHE = `nextdocs-v${CACHE_SCHEMA}-assets`;
 // Install-discovered shell assets live apart from the runtime asset cache so a
@@ -37,10 +37,11 @@ const ASSET_PRECACHE_URLS = [
 const PINNED_PAGE_URLS = new Set(PAGE_PRECACHE_URLS);
 
 // Routes that must never be written to the cache: authenticated API traffic,
-// realtime upgrades, and share links (they can carry one-off access tokens).
+// realtime endpoints/upgrades, and share links (they can carry one-off access tokens).
 function isUncacheablePath(pathname) {
   return (
     pathname.startsWith('/api/') ||
+    pathname.startsWith('/realtime/') ||
     pathname.startsWith('/share/') ||
     pathname.startsWith('/_next/webpack-hmr')
   );
