@@ -49,7 +49,7 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       {
-        url: '/nextdocs-mark-v9.svg',
+        url: '/nextdocs-logo.svg',
         type: 'image/svg+xml',
       },
       {
@@ -57,7 +57,7 @@ export const metadata: Metadata = {
         sizes: 'any',
       },
     ],
-    shortcut: '/nextdocs-mark-v9.svg',
+    shortcut: '/nextdocs-logo.svg',
     apple: [
       {
         url: '/icons/apple-touch-icon.png',

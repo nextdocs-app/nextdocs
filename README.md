@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://github.com/santhoshh-kumar/nextdocs">
-      <img width="100%" alt="NextDocs" src="https://github.com/user-attachments/assets/3dcdd4e8-9e87-4a27-b729-70f50fd819db" />
+     <img width="1024" height="240" alt="NextDocs" src="https://github.com/user-attachments/assets/9bec370e-74ca-4232-a527-bda5665fb669" />
   </a>
 </p>
 
@@ -146,13 +146,13 @@ pnpm --filter realtime dev  # Realtime server only
 - [x] Core features listed in [overview](#overview).
 - [x] Polish blocknote editor experience.
 - [x] Icons + covers for documents.
+- [x] Document version history and snapshots.
+- [x] Full-text search support.
+- [x] Workspace admin claim and Spaces.
 
 ### Q4 2026
 
-- [ ] Document version history and snapshots.
-- [ ] Full-text search support.
 - [ ] AI integration and MCP support.
-- [ ] Workspace admin claim and Spaces.
 - [ ] Databases with Table and Board view.
 
 ## License
