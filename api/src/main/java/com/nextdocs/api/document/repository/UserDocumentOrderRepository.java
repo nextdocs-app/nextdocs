@@ -20,7 +20,7 @@ public interface UserDocumentOrderRepository extends JpaRepository<UserDocumentO
 
     boolean existsByUser_IdAndOrderKey(UUID userId, String orderKey);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("DELETE FROM UserDocumentOrder udo WHERE udo.document.id = :documentId")
     void deleteByDocument_Id(@Param("documentId") UUID documentId);
 

@@ -28,10 +28,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
- * Guards the shared-root reconciliation against persistence-context clears: the order row deletes
- * carry {@code clearAutomatically}, so any lazy association resolved after the first delete throws
- * {@code LazyInitializationException}. That behaviour only reproduces against a real Hibernate
- * session, hence a Spring Boot test instead of mocks.
+ * Guards the shared-root reconciliation against stale or detached associations on a real
+ * Hibernate session: the reconcile walk mutates order rows across a subtree while resolving
+ * documents and their parents, which mocked tests cannot exercise.
  *
  * <p>Permission resolution and collaborator rows stay mocked: they run on Postgres-native SQL
  * functions that H2 does not provide.
@@ -124,9 +123,9 @@ class DocumentSharingReconcilePersistenceTest {
         when(accessGrantRepository.findByDocument_IdAndUser_Id(root.getId(), bob.getId()))
                 .thenReturn(Optional.empty());
 
-        // Process the child first so its order row delete clears the persistence context before
-        // the root's detached parent proxy is resolved. Batch loads delegate to the
-        // transaction-bound EntityManager so the real proxies take part in the flow.
+        // Process the child first so its order row is deleted before the root's parent link
+        // is resolved; both loads delegate to the transaction-bound EntityManager so the
+        // real proxies take part in the flow.
         doReturn(List.of(child.getId(), root.getId())).when(documentRepository).findSubtreeDocumentIds(root.getId());
         doAnswer(inv -> {
                     java.util.Collection<UUID> ids = inv.getArgument(0);

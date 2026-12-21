@@ -474,6 +474,21 @@ class WorkspaceServiceTest {
     }
 
     @Test
+    void updateCurrent_replacingAnUploadIconWithNoStoredValueSkipsCleanup() {
+        workspace.setIconType(PageIconType.UPLOAD);
+        workspace.setIconValue(null);
+        givenOwner();
+        when(workspaceRepository.findByIdForUpdate(workspaceId)).thenReturn(Optional.of(workspace));
+        when(memberRepository.countByWorkspaceId(workspaceId)).thenReturn(1L);
+
+        workspaceService.updateCurrent(actorId, new WorkspaceUpdateRequest(null, new PageIconRequest("emoji", "📝")));
+
+        assertThat(workspace.getIconType()).isEqualTo(PageIconType.EMOJI);
+        verify(attachmentService, never()).deleteWorkspaceUpload(any(), any());
+        verify(attachmentService, never()).restrictWorkspaceUpload(any(), any());
+    }
+
+    @Test
     void updateCurrent_keepsAnUploadASpaceStillRenders() {
         UUID sharedAttachmentId = UUID.randomUUID();
         workspace.setIconType(PageIconType.UPLOAD);
@@ -521,6 +536,24 @@ class WorkspaceServiceTest {
                         actorId, new WorkspaceUpdateRequest(null, new PageIconRequest("emoji", "📝", "blue"))))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+    }
+
+    @Test
+    void updateCurrent_rejectsAnOwnerDemotedBeforeTheLockWasAcquired() {
+        givenOwner();
+        when(workspaceRepository.findByIdForUpdate(workspaceId)).thenReturn(Optional.of(workspace));
+        doAnswer(invocation -> {
+                    WorkspaceMember member = invocation.getArgument(0);
+                    member.setRole(WorkspaceRole.MEMBER);
+                    return null;
+                })
+                .when(accessService)
+                .refreshForLock(any());
+
+        assertThatThrownBy(() -> workspaceService.updateCurrent(actorId, new WorkspaceUpdateRequest("Renamed", null)))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThat(workspace.getName()).isEqualTo("NextDocs");
     }
 
     @Test

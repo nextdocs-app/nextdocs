@@ -31,7 +31,7 @@ public interface UserSharedOrderRepository extends JpaRepository<UserSharedOrder
     List<UUID> findExistingDocumentIdsByUserIdAndDocumentIds(
             @Param("userId") UUID userId, @Param("documentIds") Collection<UUID> documentIds);
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("DELETE FROM UserSharedOrder udo WHERE udo.user.id = :userId AND udo.document.id = :documentId")
     void deleteByUser_IdAndDocument_Id(@Param("userId") UUID userId, @Param("documentId") UUID documentId);
 

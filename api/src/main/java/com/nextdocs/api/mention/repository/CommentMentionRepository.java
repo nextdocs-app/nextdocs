@@ -22,7 +22,7 @@ public interface CommentMentionRepository extends JpaRepository<CommentMention, 
 
     /** Marks a source row as terminally handled; a retrying send leaves it pending. */
     @Transactional
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE CommentMention m SET m.notifiedAt = :notifiedAt WHERE m.id = :id AND m.notifiedAt IS NULL")
     int markNotified(@Param("id") UUID id, @Param("notifiedAt") OffsetDateTime notifiedAt);
 

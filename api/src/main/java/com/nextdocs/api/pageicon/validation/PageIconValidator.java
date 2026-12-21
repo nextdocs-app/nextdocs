@@ -11,13 +11,16 @@ import com.nextdocs.api.document.validation.IconCatalog;
 import com.nextdocs.api.document.validation.IconSlugs;
 import com.nextdocs.api.pageicon.PageIconType;
 import com.nextdocs.api.pageicon.dto.request.PageIconRequest;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityNotFoundException;
+import jakarta.persistence.TransactionRequiredException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,7 +31,6 @@ import org.springframework.stereotype.Component;
  * owns what a valid value looks like.
  */
 @Component
-@RequiredArgsConstructor
 public class PageIconValidator {
 
     static final int MAX_VALUE_LENGTH = 2048;
@@ -67,6 +69,25 @@ public class PageIconValidator {
     private final IconCatalog iconCatalog;
     private final AttachmentRepository attachmentRepository;
     private final AttachmentStorage attachmentStorage;
+    private final EntityManager entityManager;
+
+    @Autowired
+    public PageIconValidator(
+            IconCatalog iconCatalog,
+            AttachmentRepository attachmentRepository,
+            AttachmentStorage attachmentStorage,
+            EntityManager entityManager) {
+        this.iconCatalog = iconCatalog;
+        this.attachmentRepository = attachmentRepository;
+        this.attachmentStorage = attachmentStorage;
+        this.entityManager = entityManager;
+    }
+
+    /** Unit-test seam; without an entity manager the repository read is the only check. */
+    public PageIconValidator(
+            IconCatalog iconCatalog, AttachmentRepository attachmentRepository, AttachmentStorage attachmentStorage) {
+        this(iconCatalog, attachmentRepository, attachmentStorage, null);
+    }
 
     /** A request field set after all source-specific rules (and upload bytes) passed. */
     public record ValidatedIcon(PageIconType type, String value, String color) {}
@@ -265,6 +286,11 @@ public class PageIconValidator {
      * to {@code scope}, and carry a raster content type. Its bytes are re-sniffed by
      * {@link #validateUpload}; callers that already did that outside a lock re-run this
      * cheap check under the lock so a deleted or re-scoped row cannot be adopted.
+     *
+     * <p>The repository lookup can hand back an entity the persistence context loaded
+     * before the lock, still showing the old scope or visibility even after another
+     * transaction deleted or restricted the row. Refresh the managed row so the check
+     * (and the caller's later publish) acts on the committed state.
      */
     public Attachment validateUploadReference(String field, String raw, AttachmentScope scope) {
         String value = raw == null ? "" : raw.strip();
@@ -277,6 +303,15 @@ public class PageIconValidator {
         Attachment attachment = attachmentRepository
                 .findById(attachmentId)
                 .orElseThrow(() -> new ApiException(ErrorCode.VALIDATION_FAILED, "Referenced upload was not found."));
+        if (entityManager != null) {
+            try {
+                entityManager.refresh(attachment);
+            } catch (EntityNotFoundException ex) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "Referenced upload was not found.");
+            } catch (TransactionRequiredException ex) {
+                // A transaction-less read already came from a fresh repository query.
+            }
+        }
         if (!attachment.scope().equals(scope)) {
             throw new ApiException(
                     ErrorCode.VALIDATION_FAILED, "Referenced upload does not belong to this " + scopeNoun(scope) + ".");

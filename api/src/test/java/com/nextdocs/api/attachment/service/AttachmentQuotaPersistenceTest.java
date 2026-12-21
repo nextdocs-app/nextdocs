@@ -24,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Round-trips the quota counter through a real database (H2 here, Postgres in CI): the
@@ -51,6 +53,9 @@ class AttachmentQuotaPersistenceTest {
     @Autowired
     private AttachmentUsageRepository usageRepository;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     private User user;
     private Document document;
 
@@ -77,6 +82,22 @@ class AttachmentQuotaPersistenceTest {
 
         quotaService.release(user.getId(), 40);
 
+        assertThat(usageRepository.findById(user.getId()).orElseThrow().getUsedBytes())
+                .isEqualTo(60);
+    }
+
+    @Test
+    void release_doesNotDetachOtherManagedEntitiesInTheCallersTransaction() {
+        quotaService.reserve(user.getId(), 100);
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            Document managed = documentRepository.findById(document.getId()).orElseThrow();
+            quotaService.release(user.getId(), 40);
+            managed.setTitle("Renamed after release");
+        });
+
+        assertThat(documentRepository.findById(document.getId()).orElseThrow().getTitle())
+                .isEqualTo("Renamed after release");
         assertThat(usageRepository.findById(user.getId()).orElseThrow().getUsedBytes())
                 .isEqualTo(60);
     }

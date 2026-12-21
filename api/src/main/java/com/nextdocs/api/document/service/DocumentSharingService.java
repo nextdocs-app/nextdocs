@@ -622,10 +622,8 @@ public class DocumentSharingService {
             return;
         }
 
-        // Decide first, mutate last: UserSharedOrder deletes clear the persistence context,
-        // detaching the subtree documents loaded above. Touching a lazy association afterwards
-        // (doc.getParent().getCreator()) would fail with LazyInitializationException, so every
-        // access resolution has to happen before the first order row is deleted.
+        // Decide first, mutate last: resolve every lazy association while the loaded
+        // documents are still managed, before any order row is inserted or deleted.
         List<Document> documentsToFloat = new ArrayList<>();
         List<UUID> orderRowsToDelete = new ArrayList<>();
         for (int start = 0; start < subtreeIds.size(); start += RECONCILE_CHUNK_SIZE) {

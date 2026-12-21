@@ -455,6 +455,45 @@ class SpaceServiceTest {
     }
 
     @Test
+    void updateSpace_resubmittingTheSameUploadIconKeepsTheFile() {
+        UUID uploadId = UUID.randomUUID();
+        space.setIconType(PageIconType.UPLOAD);
+        space.setIconValue(uploadId.toString());
+        callerAdministers(DocumentAccessLevel.OWNER);
+        PageIconRequest icon = new PageIconRequest("UPLOAD", uploadId.toString());
+        when(pageIconValidator.validateSpaceIcon(icon, AttachmentScope.workspace(workspace.getId())))
+                .thenReturn(new PageIconValidator.ValidatedIcon(PageIconType.UPLOAD, uploadId.toString(), null));
+        when(workspaceRepository.findByIdForUpdate(workspace.getId())).thenReturn(Optional.of(workspace));
+        when(spaceRepository.findByIdForUpdate(space.getId())).thenReturn(Optional.of(space));
+        when(spaceRepository.save(any(Space.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(spaceAccessService.resolveLevel(actorId, space)).thenReturn(DocumentAccessLevel.OWNER);
+
+        spaceService.updateSpace(actorId, space.getId(), new SpaceUpdateRequest(null, icon, null, null));
+
+        verify(attachmentService, never()).deleteWorkspaceUpload(any(), any());
+    }
+
+    @Test
+    void updateSpace_replacingAnUploadIconWithNoStoredValueSkipsCleanup() {
+        space.setIconType(PageIconType.UPLOAD);
+        space.setIconValue(null);
+        callerAdministers(DocumentAccessLevel.OWNER);
+        PageIconRequest icon = new PageIconRequest("EMOJI", "🚀");
+        when(pageIconValidator.validateSpaceIcon(icon, AttachmentScope.workspace(workspace.getId())))
+                .thenReturn(new PageIconValidator.ValidatedIcon(PageIconType.EMOJI, "🚀", null));
+        when(workspaceRepository.findByIdForUpdate(workspace.getId())).thenReturn(Optional.of(workspace));
+        when(spaceRepository.findByIdForUpdate(space.getId())).thenReturn(Optional.of(space));
+        when(spaceRepository.save(any(Space.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(spaceAccessService.resolveLevel(actorId, space)).thenReturn(DocumentAccessLevel.OWNER);
+
+        spaceService.updateSpace(actorId, space.getId(), new SpaceUpdateRequest(null, icon, null, null));
+
+        assertThat(space.getIconType()).isEqualTo(PageIconType.EMOJI);
+        assertThat(space.getIconValue()).isEqualTo("🚀");
+        verify(attachmentService, never()).deleteWorkspaceUpload(any(), any());
+    }
+
+    @Test
     void uploadIconAttachment_storesUnderTheCallersWorkspace() {
         callerIsWorkspaceMember(WorkspaceRole.MEMBER);
         MultipartFile file = mock(MultipartFile.class);
