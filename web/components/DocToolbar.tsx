@@ -328,7 +328,7 @@ export function DocToolbar({
                   focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring
                 "
               >
-                <MoreHorizontal size={16} />
+                <MoreHorizontal size={16} wide />
               </button>
 
               {isOverflowMenuOpen && (

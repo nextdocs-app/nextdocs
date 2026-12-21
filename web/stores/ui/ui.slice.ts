@@ -2,7 +2,7 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { SettingsEntryId } from '@/components/settings/types';
 
 /** Which trigger opened settings, so focus returns to the same control. */
-export type SettingsDialogSource = 'account' | 'workspace';
+export type SettingsDialogSource = 'account' | 'workspace' | 'settings';
 
 export interface UiState {
   isSettingsDialogOpen: boolean;

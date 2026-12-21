@@ -14,8 +14,8 @@ import {
 const storedWidth = () => document.documentElement.style.getPropertyValue(SIDEBAR_WIDTH_CSS_VAR);
 
 describe('sidebar width tokens', () => {
-  it('defaults to the mobile drawer cap', () => {
-    expect(SIDEBAR_DEFAULT_WIDTH).toBe(320);
+  it('defaults to 280px', () => {
+    expect(SIDEBAR_DEFAULT_WIDTH).toBe(280);
   });
 });
 

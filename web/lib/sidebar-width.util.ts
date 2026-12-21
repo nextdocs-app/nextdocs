@@ -15,8 +15,9 @@
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'nextdocs-sidebar-width';
 export const SIDEBAR_WIDTH_CSS_VAR = '--nd-sidebar-width';
 
-/** Matches the mobile drawer's `min(86vw, 20rem)` cap in layout-responsive.css. */
-export const SIDEBAR_DEFAULT_WIDTH = 320;
+/** The desktop rail's resting width. The mobile drawer is viewport-capped in
+ *  layout-responsive.css instead of following this preference. */
+export const SIDEBAR_DEFAULT_WIDTH = 280;
 export const SIDEBAR_MIN_WIDTH = 256;
 export const SIDEBAR_MAX_WIDTH = 480;
 

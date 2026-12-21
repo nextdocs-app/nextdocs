@@ -1,33 +1,23 @@
 import type { IconProps } from './IconBase';
 
 /**
- * Sidebar collapse control: a landscape panel with a narrow left rail and a
- * chevron pointing into it. The panel keeps a tight corner radius and reads as
- * chrome, not a pill, at the 18px header size. The 24×20 canvas renders at
- * 0.9× at 18px, so a 1.2 stroke lands at the same ~1.1px weight as the 24×24
- * action icons instead of reading heavier than them.
+ * Sidebar collapse control, matched to Notion's sidebarLeft mark: a filled
+ * outline panel with a narrow left rail and no chevron.
  */
 export const CloseSidebar = ({
   className,
-  size = 18,
-  strokeWidth = 1.2,
+  size = 20,
   ...rest
-}: Omit<IconProps, 'size'> & { size?: number }) => (
+}: Omit<IconProps, 'size' | 'strokeWidth'> & { size?: number }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
-    width={(size * 24) / 20}
+    width={size}
     height={size}
-    viewBox="0 0 24 20"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={strokeWidth}
-    strokeLinecap="round"
-    strokeLinejoin="round"
+    viewBox="0 0 20 20"
+    fill="currentColor"
     className={className}
     {...rest}
   >
-    <rect x={1.5} y={2.5} width={21} height={15} rx={2.5} />
-    <path d="M7.5 2.5v15" />
-    <path d="M16.5 7.5 13.5 10l3 2.5" />
+    <path d="M16.25 3.625c1.174 0 2.125.951 2.125 2.125v8.5a2.125 2.125 0 0 1-2.125 2.125H3.75a2.125 2.125 0 0 1-2.125-2.125v-8.5c0-1.174.951-2.125 2.125-2.125zm-12.5 1.25a.875.875 0 0 0-.875.875v8.5c0 .483.392.875.875.875h2.7V4.875zm3.8 10.25h8.7a.875.875 0 0 0 .875-.875v-8.5a.875.875 0 0 0-.875-.875h-8.7z" />
   </svg>
 );

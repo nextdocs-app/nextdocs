@@ -172,21 +172,23 @@ describe('SpacesSection', () => {
     jest.clearAllMocks();
   });
 
-  it('keeps the caret on the space row and reveals documents under a spine', async () => {
+  it('reveals the caret beside the name and documents under a spine', async () => {
     const user = userEvent.setup();
     renderSection();
 
     const row = await screen.findByRole('button', { name: 'Team space' });
-    expect(row.querySelector('[data-space-caret="space-1"]')).not.toBeNull();
+    const caret = row.querySelector('[data-space-caret="space-1"]');
+    expect(caret).not.toBeNull();
+    expect(caret?.parentElement?.textContent).toContain('Team');
+    expect(caret?.getAttribute('class')).toContain('opacity-0');
+    expect(caret?.getAttribute('class')).toContain('group-hover/space:opacity-100');
     expect(document.querySelector('[data-space-spine="space-1"]')).toBeNull();
 
     await user.click(row);
 
     expect(await screen.findByRole('button', { name: 'Roadmap' })).toBeInTheDocument();
     expect(document.querySelector('[data-space-spine="space-1"]')).not.toBeNull();
-    expect(row.querySelector('[data-space-caret="space-1"] svg')?.getAttribute('class')).toContain(
-      'rotate-90'
-    );
+    expect(caret?.querySelector('svg')?.getAttribute('class')).toContain('rotate-90');
   });
 
   it('opens a document from the space tree', async () => {

@@ -13,6 +13,7 @@ import {
 } from '@/lib/avatar.util';
 
 const SIZES = {
+  xxs: 23,
   xs: 24,
   sm: 28,
   md: 32,

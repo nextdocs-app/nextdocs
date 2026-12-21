@@ -14,7 +14,7 @@
   overflow: hidden;
   background: var(--sidebar);
   color: var(--sidebar-foreground);
-  border-right: 1px solid var(--sidebar-border);
+  border-right: 1px solid var(--nd-sidebar-edge);
   animation: nd-version-history-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

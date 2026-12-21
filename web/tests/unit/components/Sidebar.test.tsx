@@ -1,4 +1,11 @@
-import { act, render as baseRender, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as baseRender,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -130,12 +137,21 @@ jest.mock('../../../components/settings/SettingsDialog', () => ({
   SettingsDialog: ({
     onClose,
     initialEntryId,
+    returnFocusRef,
   }: {
     onClose: () => void;
     initialEntryId?: string | null;
+    returnFocusRef?: React.RefObject<HTMLElement | null>;
   }) => (
     <div data-testid="settings-dialog" data-initial-entry-id={initialEntryId ?? undefined}>
-      <button onClick={onClose}>Close Settings</button>
+      <button
+        onClick={() => {
+          onClose();
+          returnFocusRef?.current?.focus();
+        }}
+      >
+        Close Settings
+      </button>
     </div>
   ),
 }));
@@ -287,6 +303,23 @@ it('removes the rail from the page when collapsed', async () => {
 
   expect(screen.queryByTitle('NextDocs')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Search Documents' })).not.toBeInTheDocument();
+});
+
+it('disables the rail width transition while the resize handle is dragged', () => {
+  render(<Sidebar />);
+  const rail = document.querySelector('.nd-left-sidebar');
+  const resizeHandle = document.querySelector('.nd-sidebar-resize-handle');
+  expect(rail).toHaveClass('transition-[width]');
+
+  fireEvent.pointerDown(resizeHandle as Element);
+
+  expect(rail).toHaveClass('transition-none');
+  expect(rail).not.toHaveClass('transition-[width]');
+
+  act(() => {
+    window.dispatchEvent(new MouseEvent('mouseup'));
+  });
+  expect(rail).toHaveClass('transition-[width]');
 });
 
 it('keeps the mobile drawer mounted when the desktop rail is collapsed', () => {
@@ -707,14 +740,23 @@ it('calls logout when "Log out" is selected from the account menu', async () => 
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
-it('opens the settings dialog when "Settings" is selected from the account menu', async () => {
+it('opens the settings dialog from the footer settings button', async () => {
   useGuestAuth();
   const user = userEvent.setup();
   render(<Sidebar />);
-  await user.click(screen.getByRole('button', { name: /Guest User/i }));
-  await user.click(screen.getByRole('menuitem', { name: /Settings/i }));
+  await user.click(screen.getByRole('button', { name: 'Settings' }));
   expect(screen.getByTestId('settings-dialog')).toBeInTheDocument();
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
+it('returns focus to the footer settings button when the settings dialog closes', async () => {
+  useGuestAuth();
+  const user = userEvent.setup();
+  render(<Sidebar />);
+  const settingsButton = screen.getByRole('button', { name: 'Settings' });
+  await user.click(settingsButton);
+  await user.click(screen.getByRole('button', { name: 'Close Settings' }));
+  expect(settingsButton).toHaveFocus();
 });
 
 it('opens the settings dialog on profile when "Profile" is selected from the account menu', async () => {
@@ -796,14 +838,14 @@ it('leaves the workspace lockup as a plain label for guests', () => {
   expect(screen.getByTitle('NextDocs')).toBeInTheDocument();
 });
 
-it('renders account menu with profile, preferences, settings, and without trash', async () => {
+it('renders account menu with profile and preferences, and without settings or trash', async () => {
   useGuestAuth();
   const user = userEvent.setup();
   render(<Sidebar />);
   await user.click(screen.getByRole('button', { name: /Guest User/i }));
   expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'Preferences' })).toBeInTheDocument();
-  expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+  expect(screen.queryByRole('menuitem', { name: 'Settings' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: /Trash/i })).not.toBeInTheDocument();
 });
 
