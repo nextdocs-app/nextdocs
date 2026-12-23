@@ -1,4 +1,4 @@
-import { Settings, Logout, Login, UserCircle, Sliders } from '@/icons';
+import { Logout, Login, UserCircle, Sliders } from '@/icons';
 import { PopupMenuItem } from '@/components/PopupMenuItem';
 import { SidebarMenuSeparator, SidebarPopup } from './SidebarPopup';
 
@@ -7,7 +7,6 @@ export type ProfileMenuPopupProps = {
   isAuthenticated: boolean;
   onOpenProfile: () => void;
   onOpenPreferences: () => void;
-  onOpenSettings: () => void;
   onLogout: () => void;
   onSignIn: () => void;
   style: React.CSSProperties;
@@ -19,7 +18,6 @@ export function ProfileMenuPopup({
   isAuthenticated,
   onOpenProfile,
   onOpenPreferences,
-  onOpenSettings,
   onLogout,
   onSignIn,
   style,
@@ -40,14 +38,6 @@ export function ProfileMenuPopup({
         onClick={onOpenPreferences}
       >
         Preferences
-      </PopupMenuItem>
-      <SidebarMenuSeparator />
-      <PopupMenuItem
-        theme={theme}
-        icon={<Settings size={16} className="opacity-90" />}
-        onClick={onOpenSettings}
-      >
-        Settings
       </PopupMenuItem>
       <SidebarMenuSeparator />
       {isAuthenticated ? (

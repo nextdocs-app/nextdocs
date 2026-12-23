@@ -39,8 +39,23 @@ public class WorkspaceAccessService {
      */
     @Transactional
     public void refreshForLock(WorkspaceMember member) {
+        refreshManaged(member);
+    }
+
+    /**
+     * Re-reads a managed workspace after the caller has locked its row. A pre-lock
+     * lookup may already have loaded the workspace, and a lock query does not overwrite
+     * an already-managed entity, so without the refresh a writer could compute icon
+     * cleanup from a pre-lock snapshot.
+     */
+    @Transactional
+    public void refreshWorkspaceForLock(Workspace workspace) {
+        refreshManaged(workspace);
+    }
+
+    private void refreshManaged(Object entity) {
         try {
-            entityManager.refresh(member);
+            entityManager.refresh(entity);
         } catch (EntityNotFoundException ex) {
             throw new ApiException(ErrorCode.NOT_FOUND);
         }

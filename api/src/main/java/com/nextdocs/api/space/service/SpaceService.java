@@ -510,7 +510,7 @@ public class SpaceService {
 
         // No space row keeps the file alive any more: release it now instead of leaving
         // the uploader's quota consumed until the sweep reaches an abandoned upload.
-        releaseReplacedIconUpload(space, null);
+        releaseReplacedIconUpload(space, space.getIconType(), space.getIconValue(), null);
 
         // The production FK is ON DELETE CASCADE, but tests create the schema from the
         // entities, where no cascade is declared. Delete the personal rows explicitly,
@@ -682,7 +682,12 @@ public class SpaceService {
      * being adopted concurrently.
      */
     private void lockWorkspace(UUID workspaceId) {
-        workspaceRepository.findByIdForUpdate(workspaceId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        Workspace workspace = workspaceRepository
+                .findByIdForUpdate(workspaceId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        // A pre-lock lookup may already have loaded the workspace; refresh it under
+        // the lock so upload-reference checks see the committed icon value.
+        workspaceAccessService.refreshWorkspaceForLock(workspace);
     }
 
     private List<SpaceMemberResponse> roster(UUID spaceId) {
@@ -912,37 +917,36 @@ public class SpaceService {
         if (icon == null) {
             return;
         }
-        if (icon.type() == null) {
-            releaseReplacedIconUpload(space, null);
-            space.setIconType(null);
-            space.setIconValue(null);
-            space.setIconColor(null);
-            return;
-        }
-        releaseReplacedIconUpload(space, icon.type() == PageIconType.UPLOAD ? icon.value() : null);
+        PageIconType previousType = space.getIconType();
+        String previousValue = space.getIconValue();
+        // Write the new icon before cleanup so the replacement is already on the
+        // entity when cleanup flushes its own delete and quota update.
         space.setIconType(icon.type());
         space.setIconValue(icon.value());
         space.setIconColor(icon.color());
+        releaseReplacedIconUpload(
+                space, previousType, previousValue, icon.type() == PageIconType.UPLOAD ? icon.value() : null);
     }
 
     /**
-     * Deletes the file behind the current upload icon unless {@code keepValue} is that
-     * same id. The stored value is always one this class wrote through
+     * Deletes the file behind the previous upload icon unless {@code keepValue} is that
+     * same id or the workspace or another space still renders it. The stored value is
+     * always one this class wrote through
      * {@link PageIconValidator#validateUpload}, so it parses as a UUID.
      */
-    private void releaseReplacedIconUpload(Space space, String keepValue) {
-        if (space.getIconType() != PageIconType.UPLOAD) {
+    private void releaseReplacedIconUpload(
+            Space space, PageIconType previousType, String previousValue, String keepValue) {
+        if (previousType != PageIconType.UPLOAD) {
             return;
         }
-        String currentValue = space.getIconValue();
-        if (currentValue == null || currentValue.equals(keepValue)) {
+        if (previousValue == null || previousValue.equals(keepValue)) {
             return;
         }
         Workspace workspace = space.getWorkspace();
-        if (isUploadStillReferenced(workspace, currentValue, space.getId())) {
+        if (isUploadStillReferenced(workspace, previousValue, space.getId())) {
             return;
         }
-        attachmentService.deleteWorkspaceUpload(workspace.getId(), UUID.fromString(currentValue));
+        attachmentService.deleteWorkspaceUpload(workspace.getId(), UUID.fromString(previousValue));
     }
 
     /**

@@ -25,8 +25,13 @@ public interface AttachmentUsageRepository extends JpaRepository<AttachmentUsage
      * Atomically removes {@code bytes} from the counter, flooring at zero. One UPDATE replaces
      * the read-lock-flush cycle for releases: the counter only moves down here, so the database
      * can apply the clamp in one statement. A missing row is a no-op (zero rows updated).
+     *
+     * <p>Deliberately does not clear the persistence context: releases run inside the caller's
+     * transaction alongside other entity changes, and clearing here would silently detach them.
+     * Only this counter moves in the bulk UPDATE, so callers must not hold a managed
+     * {@link AttachmentUsage} across a release expecting it to reflect the decrement.
      */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE AttachmentUsage u "
             + "SET u.usedBytes = CASE WHEN u.usedBytes >= :bytes THEN u.usedBytes - :bytes ELSE 0 END "
             + "WHERE u.userId = :userId")

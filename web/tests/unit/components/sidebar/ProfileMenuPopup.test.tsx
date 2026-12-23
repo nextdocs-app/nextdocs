@@ -9,7 +9,6 @@ describe('ProfileMenuPopup', () => {
     isAuthenticated: true,
     onOpenProfile: jest.fn(),
     onOpenPreferences: jest.fn(),
-    onOpenSettings: jest.fn(),
     onLogout: jest.fn(),
     onSignIn: jest.fn(),
     style: { left: '0.5rem', bottom: '3.5rem' },
@@ -20,13 +19,13 @@ describe('ProfileMenuPopup', () => {
     jest.clearAllMocks();
   });
 
-  it('renders all authenticated menu options with separators for separation of concerns', () => {
+  it('renders authenticated account options without Settings or Trash', () => {
     render(<ProfileMenuPopup {...defaultProps} />);
 
     expect(screen.getByRole('menu', { name: 'Account options' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Preferences' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Trash Documents' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Trash' })).not.toBeInTheDocument();
@@ -38,7 +37,7 @@ describe('ProfileMenuPopup', () => {
 
     expect(screen.getByRole('menuitem', { name: 'Profile' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Preferences' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Log in' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Trash Documents' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Log out' })).not.toBeInTheDocument();
@@ -53,9 +52,6 @@ describe('ProfileMenuPopup', () => {
 
     await user.click(screen.getByRole('menuitem', { name: 'Preferences' }));
     expect(defaultProps.onOpenPreferences).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    expect(defaultProps.onOpenSettings).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
     expect(defaultProps.onLogout).toHaveBeenCalledTimes(1);

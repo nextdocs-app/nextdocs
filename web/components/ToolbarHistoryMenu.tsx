@@ -97,7 +97,7 @@ export function ToolbarHistoryMenu({
       >
         {/* Same icon size as the comments toggle, so the two glyphs are inked
             to the same width inside identical 30px boxes. */}
-        <MoreHorizontal size={19} />
+        <MoreHorizontal size={19} wide />
       </button>
 
       {isOpen && (

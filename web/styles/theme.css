@@ -34,8 +34,11 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* The rail edge and footer divider are softer than borders inside the rail,
+     so the chrome reads as a seam rather than a line. */
+  --nd-sidebar-edge: oklch(0.945 0 0);
   --nd-comments-rail-width: 22rem;
-  --nd-sidebar-width: 320px;
+  --nd-sidebar-width: 280px;
   /* Shared by DocToolbar and the pre-hydration collapse rules in layout-responsive.css. */
   --nd-doc-toolbar-collapsed-left: calc(0.5rem + 1.875rem);
   --nd-doc-toolbar-collapsed-max-width: calc(100vw - 17rem);
@@ -146,6 +149,7 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: oklch(0.556 0 0);
+  --nd-sidebar-edge: oklch(1 0 0 / 5%);
 
   /* NextDocs Brand Accent (matching NextDocs logo icon) */
   --nd-brand: #e78f80;

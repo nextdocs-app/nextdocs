@@ -22,7 +22,7 @@ public interface DocumentMentionRepository extends JpaRepository<DocumentMention
 
     /** Marks a source row as terminally handled; a retrying send leaves it pending. */
     @Transactional
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE DocumentMention m SET m.notifiedAt = :notifiedAt WHERE m.id = :id AND m.notifiedAt IS NULL")
     int markNotified(@Param("id") UUID id, @Param("notifiedAt") OffsetDateTime notifiedAt);
 

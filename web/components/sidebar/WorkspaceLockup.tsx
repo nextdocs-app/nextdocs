@@ -19,18 +19,16 @@ export function WorkspaceLockup({ name, workspaceIcon }: WorkspaceLockupProps) {
   const tile = workspaceIconTileStyle(workspaceIcon);
 
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-sm px-1.5">
+    <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-sm px-0.5">
       <span
         style={tile.style}
-        className={`flex h-[25px] w-[25px] flex-shrink-0 items-center justify-center overflow-hidden rounded-[5px] ${tile.className}`}
+        className={`flex h-[23px] w-[23px] flex-shrink-0 items-center justify-center overflow-hidden rounded-[5px] ${tile.className}`}
         data-testid={workspaceIcon ? undefined : 'workspace-placeholder'}
       >
-        <WorkspaceIconTile icon={workspaceIcon} size={25} />
+        <WorkspaceIconTile icon={workspaceIcon} size={23} />
       </span>
-      {/* Emoji ink sits about a pixel below the label's optical centre; nudge
-          the label down so the lockup reads level. */}
       <span
-        className="relative top-px min-w-0 flex-1 truncate whitespace-nowrap text-[16px] font-medium leading-normal"
+        className="relative top-[0.5px] min-w-0 flex-1 truncate whitespace-nowrap text-[16px] font-medium leading-normal"
         title={name}
       >
         {name}

@@ -329,7 +329,7 @@ export function DocumentsPanel({
 
       <div
         ref={setDocumentsPanelScrollRef}
-        className="flex-1 overflow-y-auto px-1.5 pt-2 pb-10"
+        className="flex-1 overflow-y-auto px-2 pt-2 pb-10"
         style={{ '--nd-sticky-header': '0px' } as React.CSSProperties}
       >
         {isLoadingInitial ? (

@@ -176,10 +176,10 @@ function SpaceDragPreview({ space, accessToken }: { space: Space; accessToken: s
  * Spaces above the document sections.
  *
  * A space is a container, not a document, so its row differs from a document row on
- * purpose: its caret never leaves the right edge (documents reveal one over
- * their icon), its glyph falls back to the spaces mark, and a thin spine runs
- * from under that glyph through the documents it holds. Inside, documents use the same
- * rows as the Private and Shared trees.
+ * purpose: its caret sits beside the name and appears on row hover (documents reveal
+ * theirs over the icon), its glyph falls back to the spaces mark, and a thin spine
+ * runs from under that glyph through the documents it holds. Inside, documents use
+ * the same rows as the Private and Shared trees.
  */
 export function SpacesSection({
   accessToken,
@@ -622,7 +622,7 @@ export function SpacesSection({
             onToggle();
           }
         }}
-        className="group/header sticky top-0 z-30 bg-sidebar mx-1.5 flex items-center justify-between rounded-sm py-[5px] pl-2 pr-2 text-[13.5px] leading-[20px] text-muted-foreground transition-colors duration-100 hover:bg-sidebar-accent cursor-pointer select-none"
+        className="group/header sticky top-0 z-30 bg-sidebar mx-2 flex items-center justify-between rounded-sm py-[5px] pl-2 pr-2 text-[13.5px] leading-[20px] text-muted-foreground transition-colors duration-100 hover:bg-sidebar-accent cursor-pointer select-none"
       >
         <span className="flex min-w-0 items-center gap-1">
           <SectionHeading
@@ -641,7 +641,7 @@ export function SpacesSection({
       </div>
 
       {isOpen && (
-        <nav className="px-1.5 pb-2">
+        <nav className="px-2 pb-2">
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -719,11 +719,29 @@ export function SpacesSection({
                               )}
                             </span>
 
-                            <span className="min-w-0 flex-1 truncate text-[14px] font-medium">
-                              {space.name}
+                            <span className="flex min-w-0 flex-1 items-center gap-1">
+                              <span className="min-w-0 truncate text-[14px] font-medium">
+                                {space.name}
+                              </span>
+                              <span
+                                data-space-caret={space.id}
+                                aria-hidden="true"
+                                className={`flex-shrink-0 transition-opacity pointer-coarse:opacity-100 ${
+                                  isMenuOpen
+                                    ? 'opacity-100'
+                                    : 'opacity-0 group-hover/space:opacity-100'
+                                }`}
+                              >
+                                <ChevronRight
+                                  size={14}
+                                  className={`text-sidebar-foreground/50 transition-transform duration-150 ${
+                                    isExpanded ? 'rotate-90' : 'rotate-0'
+                                  }`}
+                                />
+                              </span>
                             </span>
 
-                            {/* Hover actions sit before the caret, which never moves. */}
+                            {/* Row actions stay at the right edge on hover. */}
                             <span
                               className={`flex items-center gap-0.5 transition-opacity pointer-coarse:opacity-100 ${
                                 isMenuOpen
@@ -743,7 +761,7 @@ export function SpacesSection({
                                   }}
                                   className="p-1 -m-0.5 rounded-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground cursor-pointer pointer-coarse:p-1.5 pointer-coarse:m-0"
                                 >
-                                  <Plus size={15} />
+                                  <Plus size={16} />
                                 </button>
                               )}
                               <button
@@ -755,22 +773,8 @@ export function SpacesSection({
                                 onClick={(event) => openSpaceMenu(event, space.id)}
                                 className="p-1 -m-0.5 rounded-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground cursor-pointer pointer-coarse:p-1.5 pointer-coarse:m-0"
                               >
-                                <MoreHorizontal size={17} />
+                                <MoreHorizontal size={16} />
                               </button>
-                            </span>
-
-                            {/* The caret is a permanent part of the row, not a hover swap. */}
-                            <span
-                              data-space-caret={space.id}
-                              aria-hidden="true"
-                              className="flex-shrink-0"
-                            >
-                              <ChevronRight
-                                size={14}
-                                className={`text-sidebar-foreground/50 transition-transform duration-150 ${
-                                  isExpanded ? 'rotate-90' : 'rotate-0'
-                                }`}
-                              />
                             </span>
                           </div>
 

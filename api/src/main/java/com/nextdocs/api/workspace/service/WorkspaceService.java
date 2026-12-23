@@ -206,6 +206,15 @@ public class WorkspaceService {
         Workspace workspace = workspaceRepository
                 .findByIdForUpdate(workspaceId)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        // The membership lookup above already loaded this workspace; re-read it under the
+        // lock so replacement cleanup compares against the committed icon.
+        accessService.refreshWorkspaceForLock(workspace);
+        // The owner check above ran before the lock: another transaction may have
+        // demoted the actor while this one waited.
+        accessService.refreshForLock(membership.member());
+        if (membership.member().getRole() != WorkspaceRole.OWNER) {
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        }
 
         if (request.name() != null) {
             String name = request.name().strip();
@@ -215,8 +224,9 @@ public class WorkspaceService {
             workspace.setName(name);
         }
         if (icon != null) {
-            // Validation ran before the lock; re-check the row (still scoped to this
-            // workspace) under it so a concurrent delete cannot be adopted.
+            // Validation ran before the lock; re-read the row (still scoped to this
+            // workspace) fresh under it so a concurrent delete or restriction cannot be
+            // adopted.
             if (icon.type() == PageIconType.UPLOAD) {
                 pageIconValidator.validateUploadReference("Icon", icon.value(), scope);
             }
@@ -262,7 +272,12 @@ public class WorkspaceService {
                 .map(upload -> upload.getWorkspace().getId())
                 .distinct()
                 .toList()) {
-            workspaceRepository.findByIdForUpdate(workspaceId).ifPresent(w -> workspaces.put(workspaceId, w));
+            workspaceRepository.findByIdForUpdate(workspaceId).ifPresent(w -> {
+                // The attachment lookup may have loaded this workspace already; refresh it
+                // under the lock so the live-icon check sees the committed icon value.
+                accessService.refreshWorkspaceForLock(w);
+                workspaces.put(workspaceId, w);
+            });
             // Read under the workspace lock, like any space create, update, or delete that
             // adopts or releases an upload: none can commit between this read and the delete.
             spaceIconValues.put(
@@ -400,48 +415,46 @@ public class WorkspaceService {
      * file and its quota unless a space icon still renders that same upload.
      */
     private void applyIcon(Workspace workspace, PageIconValidator.ValidatedIcon icon) {
-        if (icon.type() == null) {
-            releaseReplacedIconUpload(workspace, null);
-            workspace.setIconType(null);
-            workspace.setIconValue(null);
-            workspace.setIconColor(null);
-            return;
-        }
+        PageIconType previousType = workspace.getIconType();
+        String previousValue = workspace.getIconValue();
         // Releasing after validation means a rejected new value leaves the old upload in
         // place. Re-setting the same id releases nothing. The adopted upload becomes
-        // public only here, under the workspace lock, never at upload time.
-        releaseReplacedIconUpload(workspace, icon.type() == PageIconType.UPLOAD ? icon.value() : null);
-        if (icon.type() == PageIconType.UPLOAD) {
-            attachmentService.publishWorkspaceUpload(workspace.getId(), UUID.fromString(icon.value()));
-        }
+        // public only here, under the workspace lock, never at upload time. Write the
+        // new icon before cleanup so the replacement is already on the entity when
+        // cleanup flushes its own delete and quota update.
         workspace.setIconType(icon.type());
         workspace.setIconValue(icon.value());
         workspace.setIconColor(icon.color());
+        if (icon.type() == PageIconType.UPLOAD) {
+            attachmentService.publishWorkspaceUpload(workspace.getId(), UUID.fromString(icon.value()));
+        }
+        releaseReplacedIconUpload(
+                workspace, previousType, previousValue, icon.type() == PageIconType.UPLOAD ? icon.value() : null);
     }
 
     /**
-     * Deletes the file behind the current upload icon unless {@code keepValue} is
+     * Deletes the file behind the previous upload icon unless {@code keepValue} is
      * that same id or a space still renders it. The workspace icon and every space
      * share one upload bucket, so reclaiming a file a space icon shows would break
      * that icon. The stored value is always one this class wrote through
      * {@link PageIconValidator#validateUpload}, so it parses as a UUID.
      */
-    private void releaseReplacedIconUpload(Workspace workspace, String keepValue) {
-        if (workspace.getIconType() != PageIconType.UPLOAD) {
+    private void releaseReplacedIconUpload(
+            Workspace workspace, PageIconType previousType, String previousValue, String keepValue) {
+        if (previousType != PageIconType.UPLOAD) {
             return;
         }
-        String currentValue = workspace.getIconValue();
-        if (currentValue == null || currentValue.equals(keepValue)) {
+        if (previousValue == null || previousValue.equals(keepValue)) {
             return;
         }
         if (spaceRepository.existsByWorkspace_IdAndIconTypeAndIconValue(
-                workspace.getId(), PageIconType.UPLOAD, currentValue)) {
+                workspace.getId(), PageIconType.UPLOAD, previousValue)) {
             // The file stays for the space icon, but the workspace icon was what made it
             // anonymous branding: demote it so share links cannot read it any more.
-            attachmentService.restrictWorkspaceUpload(workspace.getId(), UUID.fromString(currentValue));
+            attachmentService.restrictWorkspaceUpload(workspace.getId(), UUID.fromString(previousValue));
             return;
         }
-        attachmentService.deleteWorkspaceUpload(workspace.getId(), UUID.fromString(currentValue));
+        attachmentService.deleteWorkspaceUpload(workspace.getId(), UUID.fromString(previousValue));
     }
 
     private UUID workspaceId(Membership membership) {

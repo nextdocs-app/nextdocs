@@ -143,12 +143,12 @@ export function SidebarTreeItem({
   const hasTwoActions = canCreate && isActionsEnabled;
   // Mobile always shows the row actions (no hover), so the title must
   // permanently reserve room for them or long titles run underneath the (+).
-  // pr accounts for the row's 10px right padding + 8px action offset, so keep
-  // just a few px of breathing room between the ellipsis and the buttons.
+  // The reserves match the action cluster's right offset and touch-sized
+  // buttons, leaving just a few px between the ellipsis and the icon ink.
   const mobileTitlePr = hasTwoActions
-    ? 'pointer-coarse:pr-[60px]'
+    ? 'pointer-coarse:pr-[62px]'
     : canCreate || isActionsEnabled
-      ? 'pointer-coarse:pr-8'
+      ? 'pointer-coarse:pr-[34px]'
       : 'pointer-coarse:pr-0';
 
   const rowStyle: React.CSSProperties = {
@@ -264,7 +264,7 @@ export function SidebarTreeItem({
 
         {/* Action buttons on hover, always visible on touch. */}
         <div
-          className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5 pointer-coarse:gap-0 bg-transparent transition-opacity pointer-coarse:opacity-100 ${
+          className={`absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 pointer-coarse:gap-0 bg-transparent transition-opacity pointer-coarse:opacity-100 ${
             docActionsAnchor?.documentId === node.id
               ? 'opacity-100'
               : 'opacity-0 group-hover/tree-item-row:opacity-100'
@@ -278,7 +278,7 @@ export function SidebarTreeItem({
               aria-label="Add a document inside"
               className="p-1 -m-0.5 rounded-sm hover:bg-sidebar-foreground/15 text-sidebar-foreground/70 hover:text-sidebar-foreground transition-colors cursor-pointer pointer-coarse:p-1.5 pointer-coarse:m-0"
             >
-              <Plus size={15} />
+              <Plus size={16} />
             </button>
           )}
 
@@ -289,7 +289,7 @@ export function SidebarTreeItem({
               onClick={(e) => onToggleDocumentActions(e, node.id, actionType)}
               className="p-1 -m-0.5 rounded-sm hover:bg-sidebar-foreground/15 text-sidebar-foreground/70 hover:text-sidebar-foreground transition-colors cursor-pointer pointer-coarse:p-1.5 pointer-coarse:m-0"
             >
-              <MoreHorizontal size={17} />
+              <MoreHorizontal size={16} />
             </button>
           )}
         </div>

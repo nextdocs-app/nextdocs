@@ -29,7 +29,15 @@ import {
 } from '@/stores/ui/ui.slice';
 import { addToast } from '@/stores/toasts/toasts.slice';
 
-import { NewDocument, Search, ChevronDown, Close, CloseSidebar, UserCircle } from '@/icons';
+import {
+  NewDocument,
+  Search,
+  Settings,
+  ChevronDown,
+  Close,
+  CloseSidebar,
+  UserCircle,
+} from '@/icons';
 import { ConfirmationModal } from '@/components/ConfirmationModal';
 import { UserAvatar } from '@/components/UserAvatar';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
@@ -184,9 +192,9 @@ export function resolveSharedPanelAction(
   return isSharedPanel ? resolveSharedRowAction(doc) : 'move-to-trash';
 }
 
-// Shared geometry for the header's rail control and the footer spacer beside
-// the account row, so the two rows stay aligned.
-const SIDEBAR_RAIL_CONTROL_CLASS = 'h-9 w-12 flex-shrink-0 md:h-7 md:w-9';
+// Shared geometry for the header's collapse control and the footer settings
+// control beside the account row, so both rail buttons stay aligned.
+const SIDEBAR_RAIL_CONTROL_CLASS = 'h-9 w-9 flex-shrink-0 md:h-8 md:w-8';
 
 function Sidebar() {
   const router = useRouter();
@@ -272,6 +280,7 @@ function Sidebar() {
   const activeDocId = offlineSelectedDocumentId ?? routeActiveDocId;
   const { isGuestSharedLoading } = useGuestSharedTree(isAuthenticated ? '' : activeDocId);
   const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const accountMenuPopupRef = useRef<HTMLDivElement>(null);
   const workspaceMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const workspaceMenuPopupRef = useRef<HTMLDivElement>(null);
@@ -1156,7 +1165,7 @@ function Sidebar() {
   if (!isClient) {
     return (
       <aside
-        className="nd-left-sidebar border-r border-sidebar-border flex-shrink-0 bg-sidebar"
+        className="nd-left-sidebar border-r border-[var(--nd-sidebar-edge)] flex-shrink-0 bg-sidebar"
         style={{ width: 'var(--nd-sidebar-width)' }}
       />
     );
@@ -1175,13 +1184,13 @@ function Sidebar() {
       // Off-screen drawers are still keyboard-reachable, so hide the whole rail
       // from assistive tech and tab order while it is closed on mobile.
       inert={isMobileLayout && !isMobileNavOpen ? true : undefined}
-      className={`nd-left-sidebar border-r border-sidebar-border flex-shrink-0 flex flex-col ${isDocumentsPanelOpen ? '' : 'overflow-hidden'} bg-sidebar text-sidebar-foreground select-none ${isResizing ? 'transition-none' : 'transition-[width] duration-200 ease-out'} relative`}
+      className={`nd-left-sidebar border-r border-[var(--nd-sidebar-edge)] flex-shrink-0 flex flex-col ${isDocumentsPanelOpen ? '' : 'overflow-hidden'} bg-sidebar text-sidebar-foreground select-none ${isResizing ? 'transition-none' : 'transition-[width] duration-200 ease-out'} relative`}
       style={{
         width: 'var(--nd-sidebar-width)',
       }}
     >
       {/* Header — one toolbar row: workspace identity, then the rail control. */}
-      <div className="flex items-center justify-between gap-2 px-1.5 pt-2">
+      <div className="flex items-center justify-between gap-2 px-2 pt-2">
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">
           {/* Guests have no workspace pages to open, so the lockup stays a label. */}
           {isAuthenticated ? (
@@ -1192,7 +1201,7 @@ function Sidebar() {
               aria-haspopup="menu"
               aria-expanded={isWorkspaceMenuOpen}
               aria-label={`${workspaceName} workspace options`}
-              className="group/workspace flex min-w-0 flex-1 items-center gap-1 rounded-sm p-0.5 text-left transition-colors hover:bg-sidebar-accent cursor-pointer overflow-hidden focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
+              className="group/workspace flex h-9 min-w-0 flex-1 items-center gap-1 rounded-sm p-0.5 text-left transition-colors hover:bg-sidebar-accent md:h-8 cursor-pointer overflow-hidden focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring"
             >
               <WorkspaceLockup name={workspaceName} workspaceIcon={workspaceIcon} />
               <ChevronDown
@@ -1205,7 +1214,7 @@ function Sidebar() {
               />
             </button>
           ) : (
-            <span className="flex min-w-0 flex-1 items-center p-0.5">
+            <span className="flex h-9 min-w-0 flex-1 items-center p-0.5 md:h-8">
               <WorkspaceLockup name={workspaceName} workspaceIcon={workspaceIcon} />
             </span>
           )}
@@ -1233,13 +1242,13 @@ function Sidebar() {
           {isMobileLayout ? (
             <Close size={18} className="flex-shrink-0 opacity-80" />
           ) : (
-            <CloseSidebar size={18} className="flex-shrink-0 opacity-80" />
+            <CloseSidebar className="flex-shrink-0 opacity-80" />
           )}
         </button>
       </div>
 
       {/* Quick actions: a search surface with the create control beside it. */}
-      <div className="flex items-center gap-2 px-2 pt-5 pb-4">
+      <div className="flex items-center gap-2 px-2 pt-3 pb-4">
         <button
           type="button"
           onClick={() => dispatch(openSearchDialog())}
@@ -1247,7 +1256,7 @@ function Sidebar() {
           // The platform label differs from the server snapshot on non-Mac clients.
           suppressHydrationWarning
           title={isMac ? 'Search Documents (⌘K)' : 'Search Documents (Ctrl+K)'}
-          className="flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-sm border border-sidebar-border bg-sidebar-accent/40 px-2.5 text-left text-sidebar-foreground hover:bg-sidebar-accent transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring md:h-8"
+          className="flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-sm border border-sidebar-border bg-transparent px-2.5 text-left text-sidebar-foreground hover:bg-sidebar-accent transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring md:h-8"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Search size={16} className="flex-shrink-0 opacity-80" />
@@ -1265,7 +1274,7 @@ function Sidebar() {
           onClick={() => void handleCreateFile()}
           aria-label="New document"
           title="New document"
-          className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-sm border border-sidebar-border bg-sidebar-accent/40 text-sidebar-foreground hover:bg-sidebar-accent transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring md:h-8 md:w-8"
+          className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-sm border border-sidebar-border bg-transparent text-sidebar-foreground hover:bg-sidebar-accent transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring md:h-8 md:w-8"
         >
           <NewDocument size={17} className="flex-shrink-0 opacity-80" />
         </button>
@@ -1273,7 +1282,7 @@ function Sidebar() {
 
       {/* Document sections */}
       <div ref={sidebarScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-        <div className="ml-1 pb-10">
+        <div className="pb-10">
           {/* Spaces sit above the documents: their documents are no longer part of
               the Private tree, so this is where a filed document is reachable. */}
           {isAuthenticated && accessToken && (
@@ -1367,27 +1376,27 @@ function Sidebar() {
         </div>
       </div>
 
-      <div className="relative flex-shrink-0 flex items-center justify-between gap-2 border-t border-border bg-sidebar px-1.5 py-2">
+      <div className="relative flex-shrink-0 flex items-center justify-between gap-2 border-t border-[var(--nd-sidebar-edge)] bg-sidebar px-2 py-2">
         <button
           ref={accountMenuTriggerRef}
           onClick={toggleAccountMenu}
           aria-haspopup="menu"
           aria-expanded={isAccountMenuOpen}
-          className="group/account flex min-w-0 flex-1 items-center overflow-hidden rounded-sm px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent cursor-pointer"
+          className="group/account flex h-9 min-w-0 flex-1 items-center overflow-hidden rounded-sm py-1 pl-1 pr-1.5 text-left transition-colors hover:bg-sidebar-accent md:h-8 cursor-pointer"
         >
           {isAuthenticated && user ? (
             <UserAvatar
               seed={user.id}
               name={user.displayName || user.email}
               src={user.avatarUrl}
-              size="xs"
+              size="xxs"
             />
           ) : (
             <span
               aria-hidden="true"
-              className="inline-flex h-[25px] w-[25px] flex-shrink-0 items-center justify-center rounded-full bg-[var(--nd-placeholder-bg)] text-[var(--nd-placeholder-fg)]"
+              className="inline-flex h-[23px] w-[23px] flex-shrink-0 items-center justify-center rounded-full bg-[var(--nd-placeholder-bg)] text-[var(--nd-placeholder-fg)]"
             >
-              <UserCircle className="h-[16px] w-[16px]" />
+              <UserCircle className="h-[15px] w-[15px]" />
             </span>
           )}
           <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-3">
@@ -1402,8 +1411,20 @@ function Sidebar() {
             />
           </span>
         </button>
-        {/* Balances the header's rail control so both rows share an edge. */}
-        <div className={SIDEBAR_RAIL_CONTROL_CLASS} aria-hidden="true" />
+        <button
+          ref={settingsButtonRef}
+          type="button"
+          onClick={() => {
+            dispatch(setAccountMenuOpen(false));
+            dispatch(setWorkspaceMenuOpen(false));
+            dispatch(openSettingsDialog({ source: 'settings' }));
+          }}
+          aria-label="Settings"
+          title="Settings"
+          className={`inline-flex ${SIDEBAR_RAIL_CONTROL_CLASS} items-center justify-center rounded-sm text-sidebar-foreground hover:bg-sidebar-accent transition-colors duration-100 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring`}
+        >
+          <Settings size={17} className="flex-shrink-0 opacity-80" />
+        </button>
       </div>
 
       {isAuthenticated && isWorkspaceMenuOpen && workspaceMenuPosition && (
@@ -1439,10 +1460,6 @@ function Sidebar() {
             dispatch(closeAccountMenu());
             dispatch(openSettingsDialog({ entryId: 'preferences', source: 'account' }));
           }}
-          onOpenSettings={() => {
-            dispatch(closeAccountMenu());
-            dispatch(openSettingsDialog({ source: 'account' }));
-          }}
           onLogout={async () => {
             dispatch(setAccountMenuOpen(false));
             dispatch(resetSidebarTree());
@@ -1470,7 +1487,11 @@ function Sidebar() {
         <SettingsDialog
           initialEntryId={settingsEntryId}
           returnFocusRef={
-            settingsSource === 'workspace' ? workspaceMenuTriggerRef : accountMenuTriggerRef
+            settingsSource === 'workspace'
+              ? workspaceMenuTriggerRef
+              : settingsSource === 'settings'
+                ? settingsButtonRef
+                : accountMenuTriggerRef
           }
           onClose={() => dispatch(closeSettingsDialog())}
         />

@@ -521,7 +521,7 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
      * move a document back down a recency sort.
      */
     @Transactional
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE Document d SET d.updatedAt = CASE WHEN d.updatedAt > :now THEN d.updatedAt ELSE :now END"
             + " WHERE d.id = :id AND d.deletedAt IS NULL")
     int markContentUpdated(@Param("id") UUID id, @Param("now") OffsetDateTime now);
