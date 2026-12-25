@@ -29,6 +29,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+function makeJwt(sub: string, iat: number): string {
+  const encode = (value: unknown) =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub, iat, exp: iat + 900 })}.sig`;
+}
+
 describe('attachment.service', () => {
   let fetchMock: jest.Mock;
 
@@ -274,6 +280,235 @@ describe('attachment.service', () => {
         '/file?'
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('reuses the cached URL across rotated JWTs for the same user', async () => {
+      const firstToken = makeJwt('user-1', 1_700_000_000);
+      const rotatedToken = makeJwt('user-1', 1_700_000_840);
+      const otherUserToken = makeJwt('user-2', 1_700_000_840);
+
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=user1`, expiresAt: 4102444800 },
+            error: null,
+          })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=user2`, expiresAt: 4102444800 },
+            error: null,
+          })
+        );
+
+      const initial = await attachmentService.resolveAttachmentUrl(STORED_URL, firstToken);
+      const afterRotation = await attachmentService.resolveAttachmentUrl(STORED_URL, rotatedToken);
+      const otherUser = await attachmentService.resolveAttachmentUrl(STORED_URL, otherUserToken);
+
+      expect(afterRotation).toBe(initial);
+      expect(otherUser).toContain('sig=user2');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('de-duplicates in-flight resolutions across rotated JWTs for the same user', async () => {
+      const firstToken = makeJwt('user-1', 1_700_000_000);
+      const rotatedToken = makeJwt('user-1', 1_700_000_840);
+      let resolveFetch: (response: Response) => void = () => {};
+      fetchMock.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          })
+      );
+
+      const first = attachmentService.resolveAttachmentUrl(STORED_URL, firstToken);
+      const second = attachmentService.resolveAttachmentUrl(STORED_URL, rotatedToken);
+      resolveFetch(
+        jsonResponse({
+          success: true,
+          data: { url: `${STORED_URL}/file?exp=4102444800&sig=shared`, expiresAt: 4102444800 },
+          error: null,
+        })
+      );
+
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        `${API_BASE}${STORED_URL}/file?exp=4102444800&sig=shared`,
+        `${API_BASE}${STORED_URL}/file?exp=4102444800&sig=shared`,
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not negative-cache 401 failures so a rotated JWT can retry immediately', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const refreshedToken = makeJwt('user-1', 1_700_000_900);
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ success: false, data: null, error: 'Unauthorized.' }, 401)
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=fresh`, expiresAt: 4102444800 },
+            error: null,
+          })
+        );
+
+      await expect(
+        attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken)
+      ).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 401 });
+
+      await expect(
+        attachmentService.resolveAttachmentUrl(STORED_URL, refreshedToken)
+      ).resolves.toBe(`${API_BASE}${STORED_URL}/file?exp=4102444800&sig=fresh`);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries with the fresh JWT when a joined in-flight request fails with 401', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const refreshedToken = makeJwt('user-1', 1_700_000_900);
+      let resolveFirstFetch: (response: Response) => void = () => {};
+      fetchMock
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveFirstFetch = resolve;
+            })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=retried`, expiresAt: 4102444800 },
+            error: null,
+          })
+        );
+
+      const first = attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken);
+      const second = attachmentService.resolveAttachmentUrl(STORED_URL, refreshedToken);
+
+      resolveFirstFetch(jsonResponse({ success: false, data: null, error: 'Unauthorized.' }, 401));
+
+      await expect(first).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 401 });
+      await expect(second).resolves.toBe(
+        `${API_BASE}${STORED_URL}/file?exp=4102444800&sig=retried`
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${refreshedToken}`);
+    });
+
+    it('retries once with the fresh JWT when a joined in-flight request fails with 404', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const refreshedToken = makeJwt('user-1', 1_700_000_900);
+      let resolveFirstFetch: (response: Response) => void = () => {};
+      fetchMock
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveFirstFetch = resolve;
+            })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=recovered`, expiresAt: 4102444800 },
+            error: null,
+          })
+        );
+
+      const first = attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken);
+      const second = attachmentService.resolveAttachmentUrl(STORED_URL, refreshedToken);
+
+      resolveFirstFetch(jsonResponse({ success: false, data: null, error: 'Not found.' }, 404));
+
+      await expect(first).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 404 });
+      await expect(second).resolves.toBe(
+        `${API_BASE}${STORED_URL}/file?exp=4102444800&sig=recovered`
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${refreshedToken}`);
+    });
+
+    it('keeps a 404 negative-cached for the same token while letting a rotated JWT bypass it', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const refreshedToken = makeJwt('user-1', 1_700_000_900);
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ success: false, data: null, error: 'Not found.' }, 404)
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            success: true,
+            data: { url: `${STORED_URL}/file?exp=4102444800&sig=fresh`, expiresAt: 4102444800 },
+            error: null,
+          })
+        );
+
+      await expect(
+        attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken)
+      ).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 404 });
+      await expect(
+        attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken)
+      ).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 404 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await expect(
+        attachmentService.resolveAttachmentUrl(STORED_URL, refreshedToken)
+      ).resolves.toBe(`${API_BASE}${STORED_URL}/file?exp=4102444800&sig=fresh`);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops after one retry when the fresh JWT also fails with 401', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const stillInvalidToken = makeJwt('user-1', 1_700_000_900);
+      let resolveFirstFetch: (response: Response) => void = () => {};
+      fetchMock
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveFirstFetch = resolve;
+            })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({ success: false, data: null, error: 'Still unauthorized.' }, 401)
+        );
+
+      const first = attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken);
+      const second = attachmentService.resolveAttachmentUrl(STORED_URL, stillInvalidToken);
+
+      resolveFirstFetch(jsonResponse({ success: false, data: null, error: 'Unauthorized.' }, 401));
+
+      await expect(first).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 401 });
+      await expect(second).rejects.toMatchObject({
+        name: 'AttachmentServiceApiError',
+        status: 401,
+        message: 'Still unauthorized.',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not retry a joined in-flight 401 after the cache was reset', async () => {
+      const expiredToken = makeJwt('user-1', 1_700_000_000);
+      const refreshedToken = makeJwt('user-1', 1_700_000_900);
+      let resolveFirstFetch: (response: Response) => void = () => {};
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFirstFetch = resolve;
+          })
+      );
+
+      const first = attachmentService.resolveAttachmentUrl(STORED_URL, expiredToken);
+      const second = attachmentService.resolveAttachmentUrl(STORED_URL, refreshedToken);
+      attachmentService.resetAttachmentUrlCache();
+      resolveFirstFetch(jsonResponse({ success: false, data: null, error: 'Unauthorized.' }, 401));
+
+      await expect(first).rejects.toMatchObject({ name: 'AttachmentServiceApiError', status: 401 });
+      await expect(second).rejects.toMatchObject({
+        name: 'AttachmentServiceApiError',
+        status: 401,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('de-duplicates per access token, never across identities', async () => {
@@ -673,6 +908,78 @@ describe('attachment.service', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
       }
     );
+  });
+
+  describe('getCachedAttachmentUrlRefreshDelayMs', () => {
+    it('returns the remaining time until the refresh margin across same-user rotations', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      const firstToken = makeJwt('user-1', 1_700_000_000);
+      const rotatedToken = makeJwt('user-1', 1_700_000_840);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: `${STORED_URL}/file?exp=1700001200&sig=abc`, expiresAt: 1_700_001_200 },
+          error: null,
+        })
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, firstToken);
+
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(
+          `${STORED_URL}/file?exp=1&sig=stale`,
+          rotatedToken
+        )
+      ).toBe(19 * 60_000);
+    });
+
+    it('returns null for non-attachment URLs, uncached entries, and other identities', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      const userOneToken = makeJwt('user-1', 1_700_000_000);
+      const userTwoToken = makeJwt('user-2', 1_700_000_000);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: `${STORED_URL}/file?exp=1700001200&sig=abc`, expiresAt: 1_700_001_200 },
+          error: null,
+        })
+      );
+
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, userOneToken)).toBe(
+        null
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, userOneToken);
+
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(
+          'https://cdn.example/image.png',
+          userOneToken
+        )
+      ).toBeNull();
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, userTwoToken)
+      ).toBeNull();
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, null)).toBeNull();
+    });
+
+    it('returns null when the server returned an already-expired URL', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: '/stale', expiresAt: now / 1000 - 1 },
+          error: null,
+        })
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, null);
+
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, null)).toBeNull();
+    });
   });
 
   describe('parseSignedUrlExpiry', () => {

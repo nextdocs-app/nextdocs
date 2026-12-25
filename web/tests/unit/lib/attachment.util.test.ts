@@ -1,9 +1,16 @@
 import {
   canonicalStoredAttachmentUrl,
   describeUploadBlockReason,
+  getAttachmentCacheIdentity,
   isStoredAttachmentUrl,
   type UploadEligibility,
 } from '@/lib/attachment.util';
+
+function makeJwt(payload: unknown): string {
+  const encode = (value: unknown) =>
+    Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+  return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(payload)}.signature`;
+}
 
 describe('attachment.util', () => {
   const attachmentId = '11111111-2222-4333-8444-555555555555';
@@ -181,6 +188,50 @@ describe('attachment.util', () => {
           deletedAt: '2026-01-01T00:00:00Z',
         })
       ).toBe('trashed');
+    });
+  });
+
+  describe('getAttachmentCacheIdentity', () => {
+    it('maps null, undefined, and empty tokens to anonymous', () => {
+      expect(getAttachmentCacheIdentity(null)).toBe('anon');
+      expect(getAttachmentCacheIdentity(undefined)).toBe('anon');
+      expect(getAttachmentCacheIdentity('')).toBe('anon');
+    });
+
+    it('derives the same identity for rotated JWTs of the same subject', () => {
+      const first = makeJwt({ sub: 'user-1', iat: 1000, exp: 1900 });
+      const rotated = makeJwt({ sub: 'user-1', iat: 1840, exp: 2740 });
+      const other = makeJwt({ sub: 'user-2', iat: 1840, exp: 2740 });
+
+      expect(getAttachmentCacheIdentity(first)).toBe('sub:user-1');
+      expect(getAttachmentCacheIdentity(rotated)).toBe('sub:user-1');
+      expect(getAttachmentCacheIdentity(other)).toBe('sub:user-2');
+    });
+
+    it('decodes unpadded base64url payloads containing non-ASCII subjects', () => {
+      const token = makeJwt({ sub: 'user-é-✨' });
+      expect(getAttachmentCacheIdentity(token)).toBe('sub:user-é-✨');
+    });
+
+    it('falls back to the raw token for non-JWT, malformed, or subject-less values', () => {
+      const noSub = makeJwt({ email: 'a@b.test' });
+      const blankSub = makeJwt({ sub: '   ' });
+      const nullPayload = makeJwt(null);
+      const invalidBase64 = 'aaa.!!!.ccc';
+      const emptySegment = 'aaa..ccc';
+      const paddedBase64 = `aaa.${Buffer.from('{"sub":"a"}', 'utf8').toString('base64')}.ccc`;
+      const whitespacePayload = `aaa.${makeJwt({ sub: 'user-1' }).split('.')[1].slice(0, 4)} ${makeJwt({ sub: 'user-1' }).split('.')[1].slice(4)}.ccc`;
+      const slashPayload = `aaa.${Buffer.from('{"sub":"??>"}', 'utf8').toString('base64').replace(/=+$/, '')}.ccc`;
+
+      expect(getAttachmentCacheIdentity('token-a')).toBe('tok:token-a');
+      expect(getAttachmentCacheIdentity(noSub)).toBe(`tok:${noSub}`);
+      expect(getAttachmentCacheIdentity(blankSub)).toBe(`tok:${blankSub}`);
+      expect(getAttachmentCacheIdentity(nullPayload)).toBe(`tok:${nullPayload}`);
+      expect(getAttachmentCacheIdentity(invalidBase64)).toBe(`tok:${invalidBase64}`);
+      expect(getAttachmentCacheIdentity(emptySegment)).toBe(`tok:${emptySegment}`);
+      expect(getAttachmentCacheIdentity(paddedBase64)).toBe(`tok:${paddedBase64}`);
+      expect(getAttachmentCacheIdentity(whitespacePayload)).toBe(`tok:${whitespacePayload}`);
+      expect(getAttachmentCacheIdentity(slashPayload)).toBe(`tok:${slashPayload}`);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { getApiBaseUrl } from '@/lib/api-url.util';
-import { canonicalStoredAttachmentUrl } from '@/lib/attachment.util';
+import { canonicalStoredAttachmentUrl, getAttachmentCacheIdentity } from '@/lib/attachment.util';
 import { parseApiEnvelope } from '@/services/api-envelope';
 
 export interface UploadedAttachment {
@@ -64,6 +64,23 @@ interface CachedResolvedUrl {
 interface CachedResolutionFailure {
   error: unknown;
   retryAtMs: number;
+  token: string | null;
+}
+
+interface InFlightResolution {
+  token: string | null;
+  promise: Promise<string>;
+}
+
+/**
+ * Failures that can be caused by an expired JWT rather than a missing attachment: the API
+ * answers 404 when JwtAuthenticationFilter downgrades an expired token to anonymous on
+ * `/attachments/{id}/url` for a private document.
+ */
+function isAuthSensitiveFailure(error: unknown): boolean {
+  return (
+    error instanceof AttachmentServiceApiError && (error.status === 401 || error.status === 404)
+  );
 }
 
 export function parseSignedUrlExpiry(value: string | number | null | undefined): number {
@@ -91,7 +108,7 @@ class AttachmentService {
   // Cleared on any auth change; late resolutions must not write after an epoch bump.
   private readonly resolvedUrlCache = new Map<string, CachedResolvedUrl>();
   private readonly failedResolutions = new Map<string, CachedResolutionFailure>();
-  private readonly inFlightResolutions = new Map<string, Promise<string>>();
+  private readonly inFlightResolutions = new Map<string, InFlightResolution>();
   private authEpoch = 0;
 
   public async uploadAttachment(
@@ -137,40 +154,90 @@ class AttachmentService {
       return storedUrl;
     }
 
-    const cacheKey = `${accessToken ?? ''}\n${canonicalUrl}`;
+    const cacheKey = `${getAttachmentCacheIdentity(accessToken)}\n${canonicalUrl}`;
+    return this.resolveForIdentity(canonicalUrl, accessToken, cacheKey, true);
+  }
+
+  private resolveForIdentity(
+    canonicalUrl: string,
+    accessToken: string | null,
+    cacheKey: string,
+    allowStaleInFlightRetry: boolean
+  ): Promise<string> {
     const cached = this.resolvedUrlCache.get(cacheKey);
     if (cached && cached.expiresAtMs - RESOLVED_URL_SAFETY_MARGIN_MS > Date.now()) {
-      return cached.url;
+      return Promise.resolve(cached.url);
     }
 
     const failed = this.failedResolutions.get(cacheKey);
-    if (failed && failed.retryAtMs > Date.now()) {
-      throw failed.error;
+    if (
+      failed &&
+      failed.retryAtMs > Date.now() &&
+      !(failed.token !== accessToken && isAuthSensitiveFailure(failed.error))
+    ) {
+      return Promise.reject(failed.error);
     }
 
     const inFlight = this.inFlightResolutions.get(cacheKey);
     if (inFlight) {
-      return inFlight;
+      if (allowStaleInFlightRetry && inFlight.token !== accessToken) {
+        const epoch = this.authEpoch;
+        // Share the in-flight request across silent rotations, but do not let a fresh
+        // token inherit an older token's 401 or masked-anonymous 404 without trying once.
+        return inFlight.promise.catch((error: unknown) => {
+          if (epoch === this.authEpoch && isAuthSensitiveFailure(error)) {
+            return this.resolveForIdentity(canonicalUrl, accessToken, cacheKey, false);
+          }
+          throw error;
+        });
+      }
+      return inFlight.promise;
     }
 
     const epoch = this.authEpoch;
     const resolution = this.fetchSignedUrl(canonicalUrl, accessToken, epoch, cacheKey)
       .catch((error: unknown) => {
-        if (epoch === this.authEpoch) {
+        // Never negative-cache a 401: a refreshed token for the same user must be
+        // allowed to retry immediately instead of replaying the expired token's failure.
+        const isUnauthorized = error instanceof AttachmentServiceApiError && error.status === 401;
+        if (epoch === this.authEpoch && !isUnauthorized) {
           this.setBounded(this.failedResolutions, cacheKey, {
             error,
             retryAtMs: Date.now() + FAILED_RESOLUTION_RETRY_MS,
+            token: accessToken,
           });
         }
         throw error;
       })
       .finally(() => {
-        if (this.inFlightResolutions.get(cacheKey) === resolution) {
+        if (this.inFlightResolutions.get(cacheKey)?.promise === resolution) {
           this.inFlightResolutions.delete(cacheKey);
         }
       });
-    this.inFlightResolutions.set(cacheKey, resolution);
+    this.inFlightResolutions.set(cacheKey, { token: accessToken, promise: resolution });
     return resolution;
+  }
+
+  /**
+   * Milliseconds until a cached signed URL reaches its refresh margin, or `null` when
+   * no entry is cached. Reuses the same canonicalization, identity key, and safety
+   * margin as `resolveAttachmentUrl` so mounted image hooks renew before expiry
+   * without duplicating cache rules.
+   */
+  public getCachedAttachmentUrlRefreshDelayMs(
+    storedUrl: string,
+    accessToken: string | null
+  ): number | null {
+    const canonicalUrl = canonicalStoredAttachmentUrl(storedUrl);
+    if (canonicalUrl === null) {
+      return null;
+    }
+    const cacheKey = `${getAttachmentCacheIdentity(accessToken)}\n${canonicalUrl}`;
+    const cached = this.resolvedUrlCache.get(cacheKey);
+    if (!cached) {
+      return null;
+    }
+    return cached.expiresAtMs - RESOLVED_URL_SAFETY_MARGIN_MS - Date.now();
   }
 
   public resetAttachmentUrlCache(): void {
@@ -212,6 +279,7 @@ class AttachmentService {
     // A logout/login/refresh-failure may have bumped the epoch while this request was in
     // flight; a stale identity's URL must never repopulate the next session's cache.
     if (epoch === this.authEpoch) {
+      this.failedResolutions.delete(cacheKey);
       const expiresAtMs = parseSignedUrlExpiry(body.expiresAt);
       if (expiresAtMs === 0) {
         // An unparseable expiry is cached briefly instead of costing one mint per render.
