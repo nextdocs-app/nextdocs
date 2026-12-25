@@ -10,6 +10,8 @@ export interface DropdownOption<T extends string = string> {
   value: T;
   label: string;
   description?: string;
+  /** Muted non-truncating suffix rendered in brackets, e.g. "inherited". */
+  suffix?: string;
   dividerBefore?: boolean;
   isDestructive?: boolean;
 }
@@ -17,6 +19,17 @@ export interface DropdownOption<T extends string = string> {
 export type CollaboratorDropdownValue = CollaboratorAccessLevel | 'INHERIT' | 'LEAVE';
 export type GeneralAccessModeDropdownValue =
   DocumentGeneralAccessMode | DocumentWorkspaceAccessMode | 'INHERIT';
+
+/** Marks the option matching the inherited value with a muted `(inherited)` suffix. */
+export function withInheritedSuffix<T extends string>(
+  options: DropdownOption<T>[],
+  inheritedValue: T | null | undefined
+): DropdownOption<T>[] {
+  if (!inheritedValue) return options;
+  return options.map((opt) =>
+    opt.value === inheritedValue ? { ...opt, suffix: 'inherited' } : opt
+  );
+}
 
 export const ACCESS_LABELS: Record<string, string> = {
   VIEW: 'Can view',

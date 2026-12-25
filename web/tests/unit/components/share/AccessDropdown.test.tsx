@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AccessDropdown } from '@/components/share/AccessDropdown';
 import { getCollaboratorRowOptions } from '@/components/share/CollaboratorRow';
-import { normalizeTitle } from '@/components/share/shareOptions';
+import { normalizeTitle, withInheritedSuffix } from '@/components/share/shareOptions';
 import type { Collaborator } from '@/services/document.service';
 
 const baseCollab: Collaborator = {
@@ -87,6 +87,99 @@ describe('AccessDropdown', () => {
     } finally {
       document.removeEventListener('keydown', outerOnKey);
     }
+  });
+
+  it('renders the suffix beside the option label and exposes it to screen readers', () => {
+    render(
+      <AccessDropdown
+        value="VIEW"
+        options={withInheritedSuffix(
+          [
+            { value: 'VIEW', label: 'Can view' },
+            { value: 'EDIT', label: 'Can edit', description: 'Can edit and manage sharing' },
+          ],
+          'EDIT'
+        )}
+        onChange={() => {}}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Can view' }));
+    const option = screen.getByRole('option', { name: 'Can edit (inherited)' });
+    expect(option).toHaveTextContent('Can edit');
+    expect(option).toHaveTextContent('(inherited)');
+    expect(option).toHaveTextContent('Can edit and manage sharing');
+  });
+
+  it('keeps compact 13px defaults for settings callers and applies 14px styling only with size="md"', () => {
+    const { rerender } = render(
+      <AccessDropdown
+        value="VIEW"
+        options={[{ value: 'VIEW', label: 'Can view', description: 'Read only' }]}
+        onChange={() => {}}
+        muted
+      />
+    );
+
+    const smTrigger = screen.getByRole('button', { name: 'Can view' });
+    expect(smTrigger).toHaveClass('text-[13px]', 'px-2', 'py-1', 'text-muted-foreground/80');
+
+    rerender(
+      <AccessDropdown
+        value="VIEW"
+        options={[{ value: 'VIEW', label: 'Can view', description: 'Read only' }]}
+        onChange={() => {}}
+        size="md"
+        inRow
+        muted
+      />
+    );
+
+    const mdTrigger = screen.getByRole('button', { name: 'Can view' });
+    expect(mdTrigger).toHaveClass(
+      'text-[14px]',
+      'pl-1.5',
+      'pr-1.5',
+      'py-0.5',
+      'text-muted-foreground'
+    );
+  });
+
+  it('renders a read-only label, falls back to the raw value, and stops row clicks only in a row', () => {
+    const parentClick = jest.fn();
+    const { rerender } = render(
+      <div onClick={parentClick}>
+        <AccessDropdown
+          value={'CUSTOM' as never}
+          options={[]}
+          onChange={() => {}}
+          readOnly
+          inRow
+          size="md"
+        />
+      </div>
+    );
+
+    const customLabel = screen.getByText('CUSTOM');
+    expect(customLabel.parentElement).toHaveClass('text-[14px]', 'pl-1.5', 'pr-1.5', 'py-0.5');
+    fireEvent.click(customLabel);
+    expect(parentClick).not.toHaveBeenCalled();
+
+    rerender(
+      <div onClick={parentClick}>
+        <AccessDropdown
+          value="VIEW"
+          options={[{ value: 'VIEW', label: 'Can view' }]}
+          onChange={() => {}}
+          readOnly
+        />
+      </div>
+    );
+
+    const viewLabel = screen.getByText('Can view');
+    expect(viewLabel.parentElement).toHaveClass('text-[13px]', 'px-2', 'py-1');
+    fireEvent.click(viewLabel);
+    expect(parentClick).toHaveBeenCalledTimes(1);
   });
 });
 
