@@ -910,6 +910,78 @@ describe('attachment.service', () => {
     );
   });
 
+  describe('getCachedAttachmentUrlRefreshDelayMs', () => {
+    it('returns the remaining time until the refresh margin across same-user rotations', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      const firstToken = makeJwt('user-1', 1_700_000_000);
+      const rotatedToken = makeJwt('user-1', 1_700_000_840);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: `${STORED_URL}/file?exp=1700001200&sig=abc`, expiresAt: 1_700_001_200 },
+          error: null,
+        })
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, firstToken);
+
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(
+          `${STORED_URL}/file?exp=1&sig=stale`,
+          rotatedToken
+        )
+      ).toBe(19 * 60_000);
+    });
+
+    it('returns null for non-attachment URLs, uncached entries, and other identities', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      const userOneToken = makeJwt('user-1', 1_700_000_000);
+      const userTwoToken = makeJwt('user-2', 1_700_000_000);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: `${STORED_URL}/file?exp=1700001200&sig=abc`, expiresAt: 1_700_001_200 },
+          error: null,
+        })
+      );
+
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, userOneToken)).toBe(
+        null
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, userOneToken);
+
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(
+          'https://cdn.example/image.png',
+          userOneToken
+        )
+      ).toBeNull();
+      expect(
+        attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, userTwoToken)
+      ).toBeNull();
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, null)).toBeNull();
+    });
+
+    it('returns null when the server returned an already-expired URL', async () => {
+      const now = 1_700_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          success: true,
+          data: { url: '/stale', expiresAt: now / 1000 - 1 },
+          error: null,
+        })
+      );
+
+      await attachmentService.resolveAttachmentUrl(STORED_URL, null);
+
+      expect(attachmentService.getCachedAttachmentUrlRefreshDelayMs(STORED_URL, null)).toBeNull();
+    });
+  });
+
   describe('parseSignedUrlExpiry', () => {
     it('accepts epoch seconds and ISO instants', () => {
       expect(parseSignedUrlExpiry(1_700_000_000)).toBe(1_700_000_000_000);

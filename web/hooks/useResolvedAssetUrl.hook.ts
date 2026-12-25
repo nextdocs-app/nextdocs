@@ -11,15 +11,8 @@ import type { DocumentCover, DocumentIcon } from '@/types/document.types';
 export type ResolvableAsset =
   Pick<DocumentIcon, 'type' | 'value'> | Pick<DocumentCover, 'type' | 'value'> | null | undefined;
 
-function isUnauthorizedAttachmentError(error: unknown): boolean {
-  // Match by name instead of instanceof: some component tests mock attachment.service
-  // without exporting AttachmentServiceApiError.
-  return (
-    error instanceof Error &&
-    error.name === 'AttachmentServiceApiError' &&
-    (error as { status?: unknown }).status === 401
-  );
-}
+/** Largest delay `setTimeout` honors without overflowing a signed 32-bit int (~24.8 days). */
+const MAX_REFRESH_DELAY_MS = 2_147_483_647;
 
 /**
  * Displayable URL for a page icon/cover value.
@@ -48,31 +41,14 @@ export function useResolvedAssetUrl(
   const cacheKey = isUpload ? `${safeUploadValue}\n${identityKey}` : null;
   const [resolved, setResolved] = useState<{ key: string; url: string | null } | null>(null);
   const { isOnline } = useNetworkStatus();
-  // Bumped on offline→online transitions so an offline failure (which stores
-  // url: null for the key — a negative cache with no TTL at this layer) is
-  // re-attempted on reconnect instead of stranding the placeholder.
+  // Bumped on offline→online transitions (so an offline failure is re-attempted
+  // on reconnect) and when a cached signed URL reaches its refresh margin.
   const [retryGeneration, setRetryGeneration] = useState(0);
   const wasOnlineRef = useRef(isOnline);
-  const accessTokenRef = useRef(accessToken);
-  const unauthorizedRef = useRef<{ key: string; token: string | null } | null>(null);
+  const isOnlineRef = useRef(isOnline);
 
   useEffect(() => {
-    accessTokenRef.current = accessToken;
-    // A same-user token rotation normally leaves resolved assets untouched, but
-    // if the previous token failed with 401 the rotated token must retry once.
-    // Clear stale 401 state when switching keys so returning later does not fire
-    // an extra retry on top of the key-change fetch.
-    if (unauthorizedRef.current) {
-      if (unauthorizedRef.current.key !== cacheKey) {
-        unauthorizedRef.current = null;
-      } else if (unauthorizedRef.current.token !== accessToken) {
-        unauthorizedRef.current = null;
-        setRetryGeneration((prev) => prev + 1);
-      }
-    }
-  }, [accessToken, cacheKey]);
-
-  useEffect(() => {
+    isOnlineRef.current = isOnline;
     if (!wasOnlineRef.current && isOnline) {
       setRetryGeneration((prev) => prev + 1);
     }
@@ -90,43 +66,52 @@ export function useResolvedAssetUrl(
       return;
     }
 
-    const requestToken = accessTokenRef.current;
-    if (unauthorizedRef.current?.key === cacheKey) {
-      unauthorizedRef.current = null;
-    }
-
+    const storedUrl = storedAttachmentUrl(safeUploadValue);
     let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
     attachmentService
-      .resolveAttachmentUrl(storedAttachmentUrl(safeUploadValue), requestToken)
+      .resolveAttachmentUrl(storedUrl, accessToken)
       .then((url) => {
-        if (!cancelled) {
-          setResolved({ key: cacheKey, url });
+        if (cancelled) {
+          return;
+        }
+        setResolved((prev) =>
+          prev?.key === cacheKey && prev.url === url ? prev : { key: cacheKey, url }
+        );
+        // Some component tests mock attachment.service with only resolve/upload.
+        const delayMs =
+          attachmentService.getCachedAttachmentUrlRefreshDelayMs?.(storedUrl, accessToken) ?? null;
+        if (delayMs !== null && delayMs > 0 && delayMs <= MAX_REFRESH_DELAY_MS) {
+          refreshTimer = setTimeout(() => {
+            if (!cancelled && isOnlineRef.current) {
+              setRetryGeneration((prev) => prev + 1);
+            }
+          }, delayMs);
         }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
           console.warn('Failed to resolve page image:', error);
-          if (isUnauthorizedAttachmentError(error)) {
-            if (accessTokenRef.current !== requestToken) {
-              // A rotated token arrived while this 401 was in flight; retry now.
-              setRetryGeneration((prev) => prev + 1);
-            } else {
-              unauthorizedRef.current = { key: cacheKey, token: requestToken };
-            }
-          }
-          setResolved({ key: cacheKey, url: null });
+          setResolved((prev) =>
+            prev?.key === cacheKey && prev.url === null ? prev : { key: cacheKey, url: null }
+          );
         }
       });
 
     return () => {
       cancelled = true;
+      if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+      }
     };
     // `isOnline` drives `retryGeneration` above rather than appearing here, so
     // a reconnect re-attempts exactly once instead of firing one run per dep.
-    // `accessToken` is read through `accessTokenRef` so rotating the JWT for the
-    // same identity never clears or re-mints an already-resolved asset URL.
+    // `accessToken` stays in the deps so rotation re-runs the service's expiry
+    // check and bounded 401/404 recovery; `cacheKey` uses the JWT identity so a
+    // still-fresh cached URL returns without flashing or re-fetching.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, safeUploadValue, retryGeneration]);
+  }, [cacheKey, safeUploadValue, accessToken, retryGeneration]);
 
   if (type === 'link') {
     return trimmedValue && isHttpsUrl(trimmedValue) ? trimmedValue : null;

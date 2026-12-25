@@ -218,6 +218,28 @@ class AttachmentService {
     return resolution;
   }
 
+  /**
+   * Milliseconds until a cached signed URL reaches its refresh margin, or `null` when
+   * no entry is cached. Reuses the same canonicalization, identity key, and safety
+   * margin as `resolveAttachmentUrl` so mounted image hooks renew before expiry
+   * without duplicating cache rules.
+   */
+  public getCachedAttachmentUrlRefreshDelayMs(
+    storedUrl: string,
+    accessToken: string | null
+  ): number | null {
+    const canonicalUrl = canonicalStoredAttachmentUrl(storedUrl);
+    if (canonicalUrl === null) {
+      return null;
+    }
+    const cacheKey = `${getAttachmentCacheIdentity(accessToken)}\n${canonicalUrl}`;
+    const cached = this.resolvedUrlCache.get(cacheKey);
+    if (!cached) {
+      return null;
+    }
+    return cached.expiresAtMs - RESOLVED_URL_SAFETY_MARGIN_MS - Date.now();
+  }
+
   public resetAttachmentUrlCache(): void {
     this.authEpoch += 1;
     this.resolvedUrlCache.clear();
