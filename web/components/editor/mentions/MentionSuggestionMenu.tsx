@@ -64,7 +64,7 @@ export function MentionSuggestionMenu({
                 </span>
               </div>
               {item.subtext && (
-                <p className="text-[11.5px] text-muted-foreground/70 truncate leading-snug mt-0.5">
+                <p className="mt-0.5 truncate text-[12px] leading-snug text-muted-foreground">
                   {item.subtext}
                 </p>
               )}
