@@ -57,7 +57,7 @@ export function PickerLinkForm({
         <button
           type="submit"
           disabled={!isValid}
-          className="shrink-0 cursor-pointer rounded-md bg-[var(--nd-brand)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--nd-brand-foreground)] transition-colors hover:bg-[var(--nd-brand-hover)] active:bg-[var(--nd-brand-active)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="shrink-0 cursor-pointer rounded-md bg-[var(--nd-brand)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--nd-brand-foreground)] transition-colors hover:bg-[var(--nd-brand-hover)] active:bg-[var(--nd-brand-active)] disabled:cursor-not-allowed disabled:opacity-40 [--nd-focus-outline-offset:2px] focus-visible:nd-focus-outline"
         >
           {submitLabel}
         </button>

@@ -68,7 +68,7 @@ export function IconCategoryMenu({
                 role="option"
                 aria-selected={isSelected}
                 onClick={() => onSelect(option.id)}
-                className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors ${
+                className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors focus-visible:nd-focus-outline ${
                   isSelected
                     ? 'bg-accent font-medium text-accent-foreground'
                     : 'text-foreground hover:bg-[var(--nd-toolbar-hover-bg)]'

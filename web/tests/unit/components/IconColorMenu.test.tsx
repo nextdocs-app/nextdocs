@@ -75,10 +75,14 @@ describe('IconColorMenu', () => {
     );
 
     // A flush ring reads as part of the dot; the offset leaves the gap that
-    // marks it as the chosen colour.
+    // marks it as the chosen colour, and the focus ring sits outside it.
     expect(screen.getByRole('option', { name: 'Blue' })).toHaveClass(
       'outline-offset-2',
-      '[outline:2px_solid_var(--nd-brand)]'
+      '[outline:2px_solid_var(--nd-brand)]',
+      'focus-visible:ring-[1.5px]',
+      'focus-visible:ring-foreground',
+      'focus-visible:ring-offset-4',
+      'focus-visible:ring-offset-card'
     );
 
     // The other swatches keep the flush hover ring, so the two states cannot

@@ -155,7 +155,8 @@
   }
 
   .nd-emoji-picker [frimousse-search]:focus-visible {
-    border-color: var(--nd-brand-ring);
+    outline: var(--nd-focus-outline);
+    outline-offset: var(--nd-focus-outline-offset);
   }
 
   .nd-emoji-picker [frimousse-viewport] {
@@ -206,8 +207,8 @@
 
   .nd-emoji-picker [frimousse-emoji]:focus-visible,
   .nd-emoji-picker [frimousse-emoji][data-selected] {
-    outline: 2px solid var(--nd-brand-ring);
-    outline-offset: -2px;
+    outline: var(--nd-focus-outline);
+    outline-offset: var(--nd-focus-outline-offset);
   }
 
   .nd-emoji-status {
@@ -275,8 +276,8 @@
   }
 
   .nd-emoji-skin-tone-trigger:focus-visible {
-    outline: 2px solid var(--nd-brand-ring);
-    outline-offset: -2px;
+    outline: var(--nd-focus-outline);
+    outline-offset: var(--nd-focus-outline-offset);
   }
 
   /* A pill above the trigger, mirroring the compact tone strip other pickers
@@ -319,8 +320,8 @@
   }
 
   .nd-emoji-skin-tone-option:focus-visible {
-    outline: 2px solid var(--nd-brand-ring);
-    outline-offset: -2px;
+    outline: var(--nd-focus-outline);
+    outline-offset: var(--nd-focus-outline-offset);
   }
 
   .bn-root .bn-default-styles,
