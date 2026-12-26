@@ -253,6 +253,9 @@ interface ApiSharingSettings {
   workspaceInheritedFromKind?: SharingSourceKind | null;
   workspaceInheritedFromId?: string | null;
   workspaceInheritedFromTitle?: string | null;
+  inheritedLinkAccessLevel?: DocumentAccessLevel | null;
+  inheritedLinkExpiresAt?: string | null;
+  workspaceInheritedAccessLevel?: DocumentAccessLevel | null;
 }
 
 export interface CloudDocumentsPage {
@@ -352,6 +355,12 @@ export interface SharingSettings {
   workspaceInheritedFromKind?: SharingSourceKind | null;
   workspaceInheritedFromId?: string | null;
   workspaceInheritedFromTitle?: string | null;
+  /** Level of the nearest reachable ancestor link, even when overridden or blocked. */
+  inheritedLinkAccessLevel?: DocumentAccessLevel | null;
+  /** Expiry of the nearest reachable ancestor link, compared by instant. */
+  inheritedLinkExpiresAt?: string | null;
+  /** Workspace-member level inherited from the nearest ancestor or public space. */
+  workspaceInheritedAccessLevel?: DocumentAccessLevel | null;
 }
 
 export interface DocumentBreadcrumbSpace {
@@ -1170,6 +1179,11 @@ class DocumentService {
       workspaceInheritedFromKind: sanitizeSharingSourceKind(body.workspaceInheritedFromKind),
       workspaceInheritedFromId: body.workspaceInheritedFromId ?? null,
       workspaceInheritedFromTitle: body.workspaceInheritedFromTitle ?? null,
+      inheritedLinkAccessLevel: sanitizeNullableAccessLevel(body.inheritedLinkAccessLevel),
+      inheritedLinkExpiresAt: body.inheritedLinkExpiresAt ?? null,
+      workspaceInheritedAccessLevel: sanitizeNullableAccessLevel(
+        body.workspaceInheritedAccessLevel
+      ),
     };
   }
 
@@ -1212,6 +1226,11 @@ class DocumentService {
       workspaceInheritedFromKind: sanitizeSharingSourceKind(body.workspaceInheritedFromKind),
       workspaceInheritedFromId: body.workspaceInheritedFromId ?? null,
       workspaceInheritedFromTitle: body.workspaceInheritedFromTitle ?? null,
+      inheritedLinkAccessLevel: sanitizeNullableAccessLevel(body.inheritedLinkAccessLevel),
+      inheritedLinkExpiresAt: body.inheritedLinkExpiresAt ?? null,
+      workspaceInheritedAccessLevel: sanitizeNullableAccessLevel(
+        body.workspaceInheritedAccessLevel
+      ),
     };
   }
 

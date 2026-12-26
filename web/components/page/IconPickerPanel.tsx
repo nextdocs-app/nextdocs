@@ -239,7 +239,7 @@ export function IconPickerPanel({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="flex-shrink-0 rounded-md p-1.5 text-muted-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-card-foreground cursor-pointer"
+          className="flex-shrink-0 rounded-md p-1.5 text-muted-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-card-foreground focus-visible:nd-focus-outline cursor-pointer"
         >
           <Close size={16} />
         </button>
@@ -337,7 +337,7 @@ export function IconPickerPanel({
                   <button
                     type="button"
                     onClick={loadMore}
-                    className="rounded-md px-2 py-1 text-[12.5px] text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground cursor-pointer"
+                    className="rounded-md px-2 py-1 text-[12.5px] text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground focus-visible:nd-focus-outline cursor-pointer"
                   >
                     Show more icons
                   </button>
@@ -375,7 +375,7 @@ export function IconPickerPanel({
               onRemove();
               onClose();
             }}
-            className="rounded-md px-1.5 py-1 text-[12.5px] text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-destructive cursor-pointer"
+            className="rounded-md px-1.5 py-1 text-[12.5px] text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-destructive focus-visible:nd-focus-outline cursor-pointer"
           >
             Remove
           </button>
@@ -390,7 +390,7 @@ export function IconPickerPanel({
               type="button"
               disabled={isUploading}
               onClick={() => fileInputRef.current?.click()}
-              className="rounded-md px-1.5 py-1 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="rounded-md px-1.5 py-1 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 focus-visible:nd-focus-outline cursor-pointer"
             >
               {isUploading ? 'Uploading…' : 'Upload image'}
             </button>

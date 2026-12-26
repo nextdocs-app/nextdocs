@@ -100,7 +100,7 @@ export function PickerTabs<T extends string>({
             onClick={() => onSelect(tab.id)}
             className={`
               relative px-2.5 py-2 text-[15px] font-semibold transition-colors cursor-pointer
-              focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring
+              focus-visible:nd-focus-outline
               sm:px-3
               ${
                 isActive
@@ -123,4 +123,4 @@ export const pickerSectionHeaderClassName =
 
 /** Shared text field look, matching the sidebar's inputs rather than a form stack. */
 export const pickerInputClassName =
-  'w-full rounded-md border border-border/70 bg-transparent px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors focus:border-[var(--nd-brand-ring)]';
+  'w-full rounded-md border border-border/70 bg-transparent px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 transition-colors focus-visible:nd-focus-outline';

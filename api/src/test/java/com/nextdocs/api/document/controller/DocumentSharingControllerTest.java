@@ -283,6 +283,38 @@ class DocumentSharingControllerTest {
     }
 
     @Test
+    void getSharingSettings_serializesInheritedProjectionFields() throws Exception {
+        OffsetDateTime expiry = OffsetDateTime.now().plusDays(3).withNano(0);
+        SharingSettingsResponse response = new SharingSettingsResponse(
+                DocumentGeneralAccessMode.ANYONE_WITH_LINK,
+                DocumentAccessLevel.EDIT,
+                true,
+                false,
+                UUID.randomUUID(),
+                "Parent Wiki",
+                false,
+                null,
+                DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS,
+                DocumentAccessLevel.VIEW,
+                false,
+                false,
+                null,
+                null,
+                null,
+                DocumentAccessLevel.COMMENT,
+                expiry,
+                DocumentAccessLevel.EDIT);
+
+        when(settingsService.getSharingSettings(userId, documentId)).thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/documents/{id}/sharing", documentId).with(user(principal)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.inheritedLinkAccessLevel").value("COMMENT"))
+                .andExpect(jsonPath("$.data.inheritedLinkExpiresAt").exists())
+                .andExpect(jsonPath("$.data.workspaceInheritedAccessLevel").value("EDIT"));
+    }
+
+    @Test
     void updateSharingSettings_success_returns200() throws Exception {
         SharingSettingsResponse response =
                 new SharingSettingsResponse(DocumentGeneralAccessMode.ANYONE_WITH_LINK, DocumentAccessLevel.EDIT, true);

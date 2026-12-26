@@ -49,6 +49,11 @@
   --nd-brand-active: #d57768;
   --nd-brand-ring: #d7897f;
   --nd-brand-foreground: #1c1917;
+  /* Shared keyboard-focus outline across pickers, share popover, and Badge. */
+  --nd-focus-outline-color: #b85d52;
+  --nd-focus-outline-width: 1.5px;
+  --nd-focus-outline: var(--nd-focus-outline-width) solid var(--nd-focus-outline-color);
+  --nd-focus-outline-offset: -2px;
 
   /* Neutral placeholder marks (workspace and account) */
   --nd-placeholder-bg: #e7e3dd;
@@ -157,6 +162,8 @@
   --nd-brand-active: #d57768;
   --nd-brand-ring: #d7897f;
   --nd-brand-foreground: #1c1917;
+  --nd-focus-outline-color: var(--nd-brand-ring);
+  --nd-focus-outline: var(--nd-focus-outline-width) solid var(--nd-focus-outline-color);
 
   /* Neutral placeholder marks (workspace and account) */
   --nd-placeholder-bg: #3a3833;

@@ -40,7 +40,7 @@ export const IconGridButton = memo(function IconGridButton({
       title={label}
       aria-label={label}
       onClick={() => onPick(icon)}
-      className="flex h-9 w-full min-w-0 items-center justify-center rounded-md text-foreground/80 transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground cursor-pointer"
+      className="flex h-9 w-full min-w-0 items-center justify-center rounded-md text-foreground/80 transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground focus-visible:nd-focus-outline cursor-pointer"
     >
       <PageIcon icon={icon} size={17} svg={svg} />
     </button>
