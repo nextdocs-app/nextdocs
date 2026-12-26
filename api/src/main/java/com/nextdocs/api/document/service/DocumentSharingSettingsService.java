@@ -14,12 +14,11 @@ import com.nextdocs.api.document.entity.DocumentWorkspaceAccessMode;
 import com.nextdocs.api.document.repository.AccessGrantRepository;
 import com.nextdocs.api.document.repository.DocumentRepository;
 import com.nextdocs.api.realtime.event.DocumentAccessChangedEvent;
-import com.nextdocs.api.space.entity.Space;
-import com.nextdocs.api.space.entity.SpaceAccessMode;
 import com.nextdocs.api.space.service.SpaceAccessService;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -59,33 +58,67 @@ public class DocumentSharingSettingsService {
 
     /** The settings projection for a document whose caller has already been authorized. */
     private SharingSettingsResponse projectSharingSettings(UUID actorId, Document doc) {
-        boolean hasActiveLink = isLiveLink(doc);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        boolean hasActiveLink = SharingDocuments.isLiveLink(doc, now);
 
         // The nearest reachable ancestor link grant drives every case below, including
         // the "Blocked from X" and "Overrides X" provenance the panel shows.
-        Optional<LinkGrant> nearestGrant = findNearestLinkGrant(doc);
-        UUID grantDocumentId = nearestGrant.map(LinkGrant::docId).orElse(null);
-        String grantTitle = nearestGrant.map(LinkGrant::title).orElse(null);
-        if (grantDocumentId != null
-                && !permissionService
-                        .resolveIdentityAccessBatch(actorId, List.of(grantDocumentId))
-                        .containsKey(grantDocumentId)) {
-            grantDocumentId = null;
-            grantTitle = null;
+        Optional<SharingDocuments.LinkGrant> nearestGrant =
+                SharingDocuments.findNearestLinkGrant(documentRepository, doc, now);
+        UUID grantDocumentId =
+                nearestGrant.map(SharingDocuments.LinkGrant::docId).orElse(null);
+        String grantTitle = nearestGrant.map(SharingDocuments.LinkGrant::title).orElse(null);
+        if (grantDocumentId != null) {
+            Map<UUID, DocumentAccessLevel> visible =
+                    permissionService.resolveIdentityAccessBatch(actorId, List.of(grantDocumentId));
+            if (visible == null || !visible.containsKey(grantDocumentId)) {
+                grantDocumentId = null;
+                grantTitle = null;
+            }
         }
-        WorkspaceGrantView workspace = workspaceGrantView(actorId, doc);
+        Optional<SharingDocuments.WorkspaceGrant> nearestWorkspace =
+                SharingDocuments.findNearestWorkspaceGrant(documentRepository, doc);
+        WorkspaceGrantView workspace = workspaceGrantView(actorId, doc, nearestWorkspace);
+        DocumentAccessLevel inheritedLinkLevel =
+                nearestGrant.map(SharingDocuments.LinkGrant::linkAccessLevel).orElse(null);
+        OffsetDateTime inheritedLinkExpiresAt =
+                nearestGrant.map(SharingDocuments.LinkGrant::expiresAt).orElse(null);
+        DocumentAccessLevel workspaceInheritedLevel =
+                nearestWorkspace.map(SharingDocuments.WorkspaceGrant::level).orElse(null);
 
         if (hasActiveLink) {
             // Own link overrides ancestor grants (closest-ancestor-wins), and wins
             // over an own block: surface the ancestor source if present so UI shows overrides.
-            return response(doc, true, false, grantDocumentId, grantTitle, false, workspace);
+            return response(
+                    doc,
+                    true,
+                    false,
+                    grantDocumentId,
+                    grantTitle,
+                    false,
+                    workspace,
+                    doc.getLinkAccessLevel(),
+                    inheritedLinkLevel,
+                    inheritedLinkExpiresAt,
+                    workspaceInheritedLevel);
         }
 
         if (doc.isLinkInheritBlocked()) {
             // Own block shadows every ancestor grant (mirrors a NO_ACCESS
             // breakpoint): the document is effectively private on the link
             // channel regardless of ancestors.
-            return response(doc, false, false, grantDocumentId, grantTitle, true, workspace);
+            return response(
+                    doc,
+                    false,
+                    false,
+                    grantDocumentId,
+                    grantTitle,
+                    true,
+                    workspace,
+                    doc.getLinkAccessLevel(),
+                    inheritedLinkLevel,
+                    inheritedLinkExpiresAt,
+                    workspaceInheritedLevel);
         }
 
         if (nearestGrant.isPresent()) {
@@ -99,29 +132,24 @@ public class DocumentSharingSettingsService {
                     workspace,
                     // The child's own link level only takes effect when its own mode is
                     // ANYONE_WITH_LINK; here the ancestor's level is the effective one.
-                    nearestGrant.get().linkAccessLevel());
+                    nearestGrant.get().linkAccessLevel(),
+                    inheritedLinkLevel,
+                    inheritedLinkExpiresAt,
+                    workspaceInheritedLevel);
         }
 
-        return response(doc, false, false, null, null, false, workspace);
-    }
-
-    private static SharingSettingsResponse response(
-            Document doc,
-            boolean hasActiveLink,
-            boolean inherited,
-            UUID inheritedFromId,
-            String inheritedFromTitle,
-            boolean linkInheritBlocked,
-            WorkspaceGrantView workspace) {
         return response(
                 doc,
-                hasActiveLink,
-                inherited,
-                inheritedFromId,
-                inheritedFromTitle,
-                linkInheritBlocked,
+                false,
+                false,
+                null,
+                null,
+                false,
                 workspace,
-                doc.getLinkAccessLevel());
+                doc.getLinkAccessLevel(),
+                null,
+                null,
+                workspaceInheritedLevel);
     }
 
     private static SharingSettingsResponse response(
@@ -132,7 +160,10 @@ public class DocumentSharingSettingsService {
             String inheritedFromTitle,
             boolean linkInheritBlocked,
             WorkspaceGrantView workspace,
-            DocumentAccessLevel linkAccessLevel) {
+            DocumentAccessLevel linkAccessLevel,
+            DocumentAccessLevel inheritedLinkAccessLevel,
+            OffsetDateTime inheritedLinkExpiresAt,
+            DocumentAccessLevel workspaceInheritedAccessLevel) {
         return new SharingSettingsResponse(
                 doc.getGeneralAccessMode(),
                 linkAccessLevel,
@@ -148,34 +179,10 @@ public class DocumentSharingSettingsService {
                 workspace.inherited(),
                 workspace.inheritedFromKind(),
                 workspace.inheritedFromId(),
-                workspace.inheritedFromTitle());
-    }
-
-    private static boolean isLiveLink(Document doc) {
-        return doc.getGeneralAccessMode() == DocumentGeneralAccessMode.ANYONE_WITH_LINK
-                && (doc.getLinkExpiresAt() == null || doc.getLinkExpiresAt().isAfter(OffsetDateTime.now()));
-    }
-
-    /**
-     * Nearest reachable ancestor that holds its own ANYONE_WITH_LINK grant, for the
-     * inherited and shadowed-grant display paths.
-     *
-     * Reachable mirrors resolve_public_access: trashed ancestors stop resolution (grants
-     * above the trash bundle never apply) and a blocked ancestor shadows everything above
-     * it, so nothing below can inherit or shadow a grant from higher up. An expired own
-     * link is not a grant and does not stop the walk.
-     */
-    private Optional<LinkGrant> findNearestLinkGrant(Document doc) {
-        for (Document ancestor : SharingDocuments.loadReachableAncestors(documentRepository, doc)) {
-            if (isLiveLink(ancestor)) {
-                return Optional.of(new LinkGrant(
-                        ancestor.getId(), SharingDocuments.titleOrUntitled(ancestor), ancestor.getLinkAccessLevel()));
-            }
-            if (ancestor.isLinkInheritBlocked()) {
-                return Optional.empty();
-            }
-        }
-        return Optional.empty();
+                workspace.inheritedFromTitle(),
+                inheritedLinkAccessLevel,
+                inheritedLinkExpiresAt,
+                workspaceInheritedAccessLevel);
     }
 
     /**
@@ -191,8 +198,8 @@ public class DocumentSharingSettingsService {
      * <p>The source is named only when the caller can see it, mirroring the link panel: a
      * page they cannot open, or a space they cannot find, must not be confirmed here.
      */
-    private WorkspaceGrantView workspaceGrantView(UUID actorId, Document doc) {
-        Optional<WorkspaceGrant> nearest = findNearestWorkspaceGrant(doc);
+    private WorkspaceGrantView workspaceGrantView(
+            UUID actorId, Document doc, Optional<SharingDocuments.WorkspaceGrant> nearest) {
         WorkspaceGrantView view = workspaceGrantState(doc, nearest);
         if (nearest.isPresent() && !canSeeSource(actorId, nearest.get())) {
             // Keep the state and the level: what the page inherits is not a secret, only
@@ -204,27 +211,28 @@ public class DocumentSharingSettingsService {
 
     /**
      * Mode, block and nearest source turned into the panel's view. A block and an own
-     * setting still name the source they shadow or override, so the UI can offer
-     * "Inherit from X" instead of a dead "Blocked" row.
+     * setting still name the source they shadow or override, so the UI can show which
+     * source supplies the inherited level.
      */
-    private static WorkspaceGrantView workspaceGrantState(Document doc, Optional<WorkspaceGrant> nearest) {
+    private static WorkspaceGrantView workspaceGrantState(
+            Document doc, Optional<SharingDocuments.WorkspaceGrant> nearest) {
         if (doc.isWorkspaceInheritBlocked()) {
             return new WorkspaceGrantView(
                     doc.getWorkspaceAccessLevel(),
                     true,
                     false,
-                    nearest.map(WorkspaceGrant::kind).orElse(null),
-                    nearest.map(WorkspaceGrant::id).orElse(null),
-                    nearest.map(WorkspaceGrant::title).orElse(null));
+                    nearest.map(SharingDocuments.WorkspaceGrant::kind).orElse(null),
+                    nearest.map(SharingDocuments.WorkspaceGrant::id).orElse(null),
+                    nearest.map(SharingDocuments.WorkspaceGrant::title).orElse(null));
         }
         if (doc.getWorkspaceAccessMode() == DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS) {
             return new WorkspaceGrantView(
                     doc.getWorkspaceAccessLevel(),
                     false,
                     false,
-                    nearest.map(WorkspaceGrant::kind).orElse(null),
-                    nearest.map(WorkspaceGrant::id).orElse(null),
-                    nearest.map(WorkspaceGrant::title).orElse(null));
+                    nearest.map(SharingDocuments.WorkspaceGrant::kind).orElse(null),
+                    nearest.map(SharingDocuments.WorkspaceGrant::id).orElse(null),
+                    nearest.map(SharingDocuments.WorkspaceGrant::title).orElse(null));
         }
         if (nearest.isPresent()) {
             return new WorkspaceGrantView(
@@ -243,60 +251,22 @@ public class DocumentSharingSettingsService {
      * A page answers through the identity resolver; a space answers through the same
      * "can this caller find it in navigation" rule the breadcrumb uses.
      */
-    private boolean canSeeSource(UUID actorId, WorkspaceGrant grant) {
+    private boolean canSeeSource(UUID actorId, SharingDocuments.WorkspaceGrant grant) {
         if (grant.kind() == SharingSourceKind.SPACE) {
             return spaceAccessService
                     .visibleSpaceIds(actorId, List.of(grant.space()))
                     .contains(grant.id());
         }
-        return permissionService
-                .resolveIdentityAccessBatch(actorId, List.of(grant.id()))
-                .containsKey(grant.id());
-    }
-
-    /**
-     * Nearest reachable ancestor with workspace general access, stopping at a block. A
-     * public space's everyone level is the outermost such ancestor, above the space root,
-     * so every page in the chain can override or block it.
-     */
-    private Optional<WorkspaceGrant> findNearestWorkspaceGrant(Document doc) {
-        List<Document> ancestors = SharingDocuments.loadReachableAncestors(documentRepository, doc);
-        for (Document ancestor : ancestors) {
-            if (ancestor.isWorkspaceInheritBlocked()) {
-                return Optional.empty();
-            }
-            if (ancestor.getWorkspaceAccessMode() == DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS) {
-                return Optional.of(new WorkspaceGrant(
-                        SharingSourceKind.PAGE,
-                        ancestor.getId(),
-                        SharingDocuments.titleOrUntitled(ancestor),
-                        ancestor.getWorkspaceAccessLevel(),
-                        null));
-            }
-        }
-        // Only the page or the reachable ancestors can supply the space: resolveSpace(doc)
-        // walks parents without the trash stop, so it could reach a space above a trashed
-        // bundle whose audience no longer governs this page.
-        Space space = doc.getSpace() != null
-                ? doc.getSpace()
-                : ancestors.stream()
-                        .map(Document::getSpace)
-                        .filter(Objects::nonNull)
-                        .findFirst()
-                        .orElse(null);
-        if (space != null
-                && space.getAccessMode() == SpaceAccessMode.PUBLIC
-                && space.getEveryoneAccessLevel() != null) {
-            return Optional.of(new WorkspaceGrant(
-                    SharingSourceKind.SPACE, space.getId(), space.getName(), space.getEveryoneAccessLevel(), space));
-        }
-        return Optional.empty();
+        Map<UUID, DocumentAccessLevel> access =
+                permissionService.resolveIdentityAccessBatch(actorId, List.of(grant.id()));
+        return access != null && access.containsKey(grant.id());
     }
 
     @Transactional
     public SharingSettingsResponse updateSharingSettings(
             UUID actorId, UUID documentId, SharingSettingsUpdateRequest request) {
         Document doc = permissionService.requireSharingAdminAccess(actorId, documentId);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 
         DocumentGeneralAccessMode mode =
                 request.generalAccessMode() != null ? request.generalAccessMode() : doc.getGeneralAccessMode();
@@ -341,7 +311,7 @@ public class DocumentSharingSettingsService {
             if (Boolean.TRUE.equals(request.clearLinkExpiresAt())) {
                 doc.setLinkExpiresAt(null);
             } else if (request.linkExpiresAt() != null) {
-                if (!request.linkExpiresAt().isAfter(OffsetDateTime.now())) {
+                if (!request.linkExpiresAt().isAfter(now)) {
                     throw new ApiException(ErrorCode.VALIDATION_FAILED, "linkExpiresAt must be in the future.");
                 }
                 doc.setLinkExpiresAt(request.linkExpiresAt());
@@ -356,7 +326,8 @@ public class DocumentSharingSettingsService {
         }
         if (doc.isLinkInheritBlocked()
                 && doc.getGeneralAccessMode() == DocumentGeneralAccessMode.RESTRICTED
-                && findNearestLinkGrant(doc).isEmpty()) {
+                && SharingDocuments.findNearestLinkGrant(documentRepository, doc, now)
+                        .isEmpty()) {
             // A block without an ancestor grant denies nothing (mirrors a
             // NO_ACCESS row with no ancestor grant, which is deleted instead of
             // stored): normalize so the flag always implies a shadowed grant.
@@ -451,7 +422,8 @@ public class DocumentSharingSettingsService {
 
         if (doc.isWorkspaceInheritBlocked()
                 && doc.getWorkspaceAccessMode() == DocumentWorkspaceAccessMode.RESTRICTED
-                && findNearestWorkspaceGrant(doc).isEmpty()) {
+                && SharingDocuments.findNearestWorkspaceGrant(documentRepository, doc)
+                        .isEmpty()) {
             // Same normalization as the link block: a block with no ancestor grant
             // shadows nothing and would misreport the page as restricted from an
             // ancestor that never shared. A public space counts as such an ancestor, so
@@ -482,15 +454,6 @@ public class DocumentSharingSettingsService {
         }
         return accessLevel;
     }
-
-    private record LinkGrant(UUID docId, String title, DocumentAccessLevel linkAccessLevel) {}
-
-    /**
-     * One workspace-audience source. {@code space} is only set for
-     * {@link SharingSourceKind#SPACE}, where the visibility check needs the container.
-     */
-    private record WorkspaceGrant(
-            SharingSourceKind kind, UUID id, String title, DocumentAccessLevel level, Space space) {}
 
     private record WorkspaceGrantView(
             DocumentAccessLevel level,

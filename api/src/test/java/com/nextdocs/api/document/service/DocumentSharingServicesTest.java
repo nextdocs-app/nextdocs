@@ -52,6 +52,7 @@ import com.nextdocs.api.user.entity.User;
 import com.nextdocs.api.user.repository.UserRepository;
 import com.nextdocs.api.workspace.entity.Workspace;
 import com.nextdocs.api.workspace.entity.WorkspaceRole;
+import com.nextdocs.api.workspace.repository.WorkspaceMemberRepository;
 import com.nextdocs.api.workspace.repository.WorkspaceRepository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -105,6 +106,9 @@ class DocumentSharingServicesTest {
     @Mock
     private WorkspaceRepository workspaceRepository;
 
+    @Mock
+    private WorkspaceMemberRepository workspaceMemberRepository;
+
     private DocumentSharingService sharingService;
     private DocumentSharingSettingsService settingsService;
     /** Events published by the mutation under test, asserted where access changes. */
@@ -128,7 +132,8 @@ class DocumentSharingServicesTest {
                 accessGrantSyncService,
                 auditService,
                 publishedEvents::add,
-                workspaceRepository);
+                workspaceRepository,
+                workspaceMemberRepository);
         settingsService = new DocumentSharingSettingsService(
                 documentRepository,
                 accessGrantRepository,
@@ -552,6 +557,8 @@ class DocumentSharingServicesTest {
     void upsertCollaborator_givesTheRootAndOwnerASharedOrderRow() {
         UUID ownerId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User owner = User.builder()
                 .id(ownerId)
@@ -563,6 +570,7 @@ class DocumentSharingServicesTest {
         Document document = Document.builder()
                 .id(documentId)
                 .creator(owner)
+                .workspace(workspace)
                 .title("Shared doc")
                 .generalAccessMode(DocumentGeneralAccessMode.ANYONE_WITH_LINK)
                 .linkAccessLevel(DocumentAccessLevel.VIEW)
@@ -579,6 +587,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
         CollaboratorResponse response = sharingService.upsertCollaborator(
                 ownerId, documentId, new CollaboratorUpsertRequest("alice@example.com", DocumentAccessLevel.EDIT));
 
@@ -653,6 +663,8 @@ class DocumentSharingServicesTest {
     void upsertCollaborator_givesOnlyTheCollaboratorASharedOrderRow() {
         UUID ownerId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User owner = User.builder()
                 .id(ownerId)
@@ -664,11 +676,13 @@ class DocumentSharingServicesTest {
         Document parent = Document.builder()
                 .id(UUID.randomUUID())
                 .creator(owner)
+                .workspace(workspace)
                 .title("Parent")
                 .build();
         Document document = Document.builder()
                 .id(documentId)
                 .creator(owner)
+                .workspace(workspace)
                 .title("Nested shared doc")
                 .parent(parent)
                 .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
@@ -684,6 +698,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
         sharingService.upsertCollaborator(
                 ownerId, documentId, new CollaboratorUpsertRequest("alice@example.com", DocumentAccessLevel.EDIT));
 
@@ -738,6 +754,8 @@ class DocumentSharingServicesTest {
     void upsertCollaborator_allowsOwnerLevelForCollaborators() {
         UUID ownerId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User owner = User.builder()
                 .id(ownerId)
@@ -745,7 +763,11 @@ class DocumentSharingServicesTest {
                 .passwordHash("$2a$12$hash")
                 .build();
 
-        Document document = Document.builder().id(documentId).creator(owner).build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(owner)
+                .workspace(workspace)
+                .build();
         User targetUser = User.builder()
                 .id(UUID.randomUUID())
                 .email("fullaccess@example.com")
@@ -754,6 +776,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("fullaccess@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
         CollaboratorResponse response = sharingService.upsertCollaborator(
                 ownerId,
                 documentId,
@@ -768,6 +792,8 @@ class DocumentSharingServicesTest {
         UUID docOwnerId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User docOwner = User.builder()
                 .id(docOwnerId)
@@ -775,7 +801,11 @@ class DocumentSharingServicesTest {
                 .passwordHash("$2a$12$hash")
                 .build();
 
-        Document document = Document.builder().id(documentId).creator(docOwner).build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(docOwner)
+                .workspace(workspace)
+                .build();
 
         User actor = User.builder()
                 .id(actorId)
@@ -791,6 +821,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("newbie@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
         when(userRepository.findById(actorId)).thenReturn(Optional.of(actor));
 
         CollaboratorResponse response = sharingService.upsertCollaborator(
@@ -809,6 +841,8 @@ class DocumentSharingServicesTest {
         UUID actorId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
         UUID bobId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User docOwner = User.builder()
                 .id(docOwnerId)
@@ -818,7 +852,11 @@ class DocumentSharingServicesTest {
         User actor = User.builder().id(actorId).passwordHash("$2a$12$hash").build();
         User bob = User.builder().id(bobId).passwordHash("$2a$12$hash").build();
 
-        Document document = Document.builder().id(documentId).creator(docOwner).build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(docOwner)
+                .workspace(workspace)
+                .build();
         AccessGrant anotherOwner = AccessGrant.builder()
                 .document(document)
                 .user(bob)
@@ -828,6 +866,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(docOwner));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), docOwnerId))
+                .thenReturn(true);
         when(permissionService.resolveAccess(docOwnerId, documentId)).thenReturn(DocumentAccessLevel.OWNER);
         when(permissionService.ownsAncestor(docOwnerId, document)).thenReturn(false);
         when(accessGrantRepository.findPositiveUserGrantsByDocumentId(documentId))
@@ -847,16 +887,24 @@ class DocumentSharingServicesTest {
         UUID ownerId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User owner = User.builder()
                 .id(ownerId)
                 .email("owner@example.com")
                 .passwordHash("$2a$12$hash")
                 .build();
-        Document document = Document.builder().id(documentId).creator(owner).build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(owner)
+                .workspace(workspace)
+                .build();
 
         when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), ownerId))
+                .thenReturn(true);
         when(permissionService.resolveAccess(ownerId, documentId)).thenReturn(DocumentAccessLevel.OWNER);
         when(permissionService.ownsAncestor(ownerId, document)).thenReturn(false);
         when(accessGrantRepository.findPositiveUserGrantsByDocumentId(documentId))
@@ -910,6 +958,8 @@ class DocumentSharingServicesTest {
         UUID actorId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
         UUID ancestorDocId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
 
         User actor = User.builder()
                 .id(actorId)
@@ -925,21 +975,95 @@ class DocumentSharingServicesTest {
         Document ancestor = Document.builder()
                 .id(ancestorDocId)
                 .creator(ancestorOwner)
+                .workspace(workspace)
                 .title("Ancestor")
                 .build();
         Document document = Document.builder()
                 .id(documentId)
                 .creator(actor)
+                .workspace(workspace)
                 .parent(ancestor)
                 .build();
 
         when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("ancestor@example.com")).thenReturn(Optional.of(ancestorOwner));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), ancestorOwner.getId()))
+                .thenReturn(true);
 
         sharingService.upsertCollaborator(
                 actorId, documentId, new CollaboratorUpsertRequest("ancestor@example.com", DocumentAccessLevel.VIEW));
 
         verify(accessGrantSyncService).upsertUserGrant(any(), any(), eq(DocumentAccessLevel.VIEW), any());
+    }
+
+    @Test
+    void upsertCollaborator_nonWorkspaceMember_throwsNotFound() {
+        UUID ownerId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
+
+        User owner = User.builder()
+                .id(ownerId)
+                .email("owner@example.com")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(owner)
+                .workspace(workspace)
+                .build();
+        User outsider = User.builder()
+                .id(UUID.randomUUID())
+                .email("outsider@other.com")
+                .passwordHash("$2a$12$hash")
+                .build();
+
+        when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
+        when(userRepository.findByEmail("outsider@other.com")).thenReturn(Optional.of(outsider));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), outsider.getId()))
+                .thenReturn(false);
+
+        ApiException ex = assertThrows(
+                ApiException.class,
+                () -> sharingService.upsertCollaborator(
+                        ownerId,
+                        documentId,
+                        new CollaboratorUpsertRequest("outsider@other.com", DocumentAccessLevel.EDIT)));
+
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        assertEquals("That person is not a member of this workspace.", ex.getMessage());
+        verify(accessGrantSyncService, never()).upsertUserGrant(any(), any(), any(), any());
+    }
+
+    @Test
+    void upsertCollaborator_missingWorkspace_throwsNotFound() {
+        UUID ownerId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        User owner = User.builder()
+                .id(ownerId)
+                .email("owner@example.com")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document document = Document.builder().id(documentId).creator(owner).build();
+        User targetUser = User.builder()
+                .id(UUID.randomUUID())
+                .email("alice@example.com")
+                .passwordHash("$2a$12$hash")
+                .build();
+
+        when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
+        when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(targetUser));
+
+        ApiException ex = assertThrows(
+                ApiException.class,
+                () -> sharingService.upsertCollaborator(
+                        ownerId,
+                        documentId,
+                        new CollaboratorUpsertRequest("alice@example.com", DocumentAccessLevel.EDIT)));
+
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(accessGrantSyncService, never()).upsertUserGrant(any(), any(), any(), any());
     }
 
     @Test
@@ -3488,12 +3612,15 @@ class DocumentSharingServicesTest {
     void upsertCollaborator_withoutACreator_resolvesTheActorFromTheAccount() {
         UUID actorId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
         User actor = User.builder()
                 .id(actorId)
                 .email("actor@example.com")
                 .passwordHash("$2a$12$hash")
                 .build();
-        Document document = Document.builder().id(documentId).build();
+        Document document =
+                Document.builder().id(documentId).workspace(workspace).build();
         User targetUser = User.builder()
                 .id(UUID.randomUUID())
                 .email("alice@example.com")
@@ -3502,6 +3629,8 @@ class DocumentSharingServicesTest {
 
         when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
         when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
         when(userRepository.findById(actorId)).thenReturn(Optional.of(actor));
 
         sharingService.upsertCollaborator(
@@ -3555,14 +3684,20 @@ class DocumentSharingServicesTest {
     void upsertCollaborator_onSpacePage_doesNotCreateAnOwnerOrderRow() {
         UUID ownerId = UUID.randomUUID();
         UUID documentId = UUID.randomUUID();
+        Workspace workspace =
+                Workspace.builder().id(UUID.randomUUID()).name("Acme").build();
         Space space = Space.builder().id(UUID.randomUUID()).name("Engineering").build();
         User owner = User.builder()
                 .id(ownerId)
                 .email("owner@example.com")
                 .passwordHash("$2a$12$hash")
                 .build();
-        Document document =
-                Document.builder().id(documentId).creator(owner).space(space).build();
+        Document document = Document.builder()
+                .id(documentId)
+                .creator(owner)
+                .workspace(workspace)
+                .space(space)
+                .build();
         User targetUser = User.builder()
                 .id(UUID.randomUUID())
                 .email("alice@example.com")
@@ -3572,6 +3707,8 @@ class DocumentSharingServicesTest {
         when(permissionService.requireSharingAdminAccess(ownerId, documentId)).thenReturn(document);
         when(permissionService.resolveSpace(document)).thenReturn(space);
         when(userRepository.findByEmail("alice@example.com")).thenReturn(Optional.of(targetUser));
+        when(workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspace.getId(), targetUser.getId()))
+                .thenReturn(true);
 
         sharingService.upsertCollaborator(
                 ownerId, documentId, new CollaboratorUpsertRequest("alice@example.com", DocumentAccessLevel.EDIT));
@@ -3893,6 +4030,682 @@ class DocumentSharingServicesTest {
         // The page resolves on its own but not through its parent, so it becomes a
         // Shared root with a personal position.
         verify(sharedSectionService).ensureOrderRows(user, List.of(document));
+    }
+
+    @Test
+    void getSharingSettings_ownLinkOverridesAncestorAndProjectsInheritedLevelAndExpiry() {
+        UUID actorId = UUID.randomUUID();
+        UUID childId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        OffsetDateTime expiry = OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).withNano(0);
+        User owner = User.builder().id(actorId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(owner)
+                .title("Parent Wiki")
+                .generalAccessMode(DocumentGeneralAccessMode.ANYONE_WITH_LINK)
+                .linkAccessLevel(DocumentAccessLevel.EDIT)
+                .linkExpiresAt(expiry)
+                .build();
+        Document child = Document.builder()
+                .id(childId)
+                .creator(owner)
+                .parent(parent)
+                .generalAccessMode(DocumentGeneralAccessMode.ANYONE_WITH_LINK)
+                .linkAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(actorId, childId))
+                .thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+
+        SharingSettingsResponse response = settingsService.getSharingSettings(actorId, childId);
+
+        assertFalse(response.inherited());
+        assertEquals(DocumentAccessLevel.VIEW, response.linkAccessLevel());
+        assertEquals(DocumentAccessLevel.EDIT, response.inheritedLinkAccessLevel());
+        assertEquals(expiry.toInstant(), response.inheritedLinkExpiresAt().toInstant());
+    }
+
+    @Test
+    void getSharingSettings_ownWorkspaceOverridesAncestorAndProjectsInheritedLevel() {
+        UUID actorId = UUID.randomUUID();
+        UUID childId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        User owner = User.builder().id(actorId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(owner)
+                .title("Parent Wiki")
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document child = Document.builder()
+                .id(childId)
+                .creator(owner)
+                .parent(parent)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(actorId, childId))
+                .thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+
+        SharingSettingsResponse response = settingsService.getSharingSettings(actorId, childId);
+
+        assertFalse(response.workspaceInherited());
+        assertEquals(DocumentAccessLevel.VIEW, response.workspaceAccessLevel());
+        assertEquals(DocumentAccessLevel.EDIT, response.workspaceInheritedAccessLevel());
+        assertEquals(parentId, response.workspaceInheritedFromId());
+    }
+
+    @Test
+    void updateSharingSettings_unblockingLinkResumesInheritance() {
+        UUID actorId = UUID.randomUUID();
+        UUID childId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        User owner = User.builder().id(actorId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(owner)
+                .title("Parent Wiki")
+                .generalAccessMode(DocumentGeneralAccessMode.ANYONE_WITH_LINK)
+                .linkAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        Document child = Document.builder()
+                .id(childId)
+                .creator(owner)
+                .parent(parent)
+                .generalAccessMode(DocumentGeneralAccessMode.RESTRICTED)
+                .linkInheritBlocked(true)
+                .build();
+
+        when(permissionService.requireSharingAdminAccess(actorId, childId)).thenReturn(child);
+        when(documentRepository.save(child)).thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+
+        SharingSettingsResponse response = settingsService.updateSharingSettings(
+                actorId, childId, new SharingSettingsUpdateRequest(DocumentGeneralAccessMode.RESTRICTED, null, false));
+
+        assertFalse(response.linkInheritBlocked());
+        assertTrue(response.inherited());
+        assertEquals(parentId, response.inheritedFromId());
+        assertEquals(DocumentAccessLevel.VIEW, response.linkAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceUsesEffectiveWorkspaceAudienceForProvenance() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(User.builder()
+                        .id(requesterId)
+                        .passwordHash("$2a$12$hash")
+                        .build())
+                .space(space)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant block = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.DENY)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceAccessService.load(requesterId, spaceId))
+                .thenReturn(new SpaceContext(space, WorkspaceRole.OWNER, DocumentAccessLevel.OWNER));
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(block));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of());
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertEquals(spaceId, row.inheritedFromId());
+        // The page's own WORKSPACE_MEMBERS EDIT overrides the space VIEW audience;
+        // a NO_ACCESS block shadows the effective page audience.
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceHidesInheritedPageSourceWhenCallerCannotSeePage() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(requester)
+                .title("Parent")
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(space)
+                .parent(parent)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant block = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.DENY)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(spaceId, requesterId))
+                .thenReturn(true);
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(block));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of(parentId));
+        when(documentRepository.findAllForChainByIdIn(List.of(parentId))).thenReturn(List.of(parent));
+        when(accessGrantRepository.findUserGrantsByDocumentIdIn(List.of(parentId)))
+                .thenReturn(List.of());
+        when(permissionService.resolveIdentityAccessBatch(requesterId, List.of(parentId)))
+                .thenReturn(Map.of());
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertNull(row.inheritedFromId());
+        assertNull(row.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceBlockedByAncestorDoesNotAttributeOwnAudienceToSpace() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(requester)
+                .title("Blocked Parent")
+                .workspaceInheritBlocked(true)
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(space)
+                .parent(parent)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant block = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.DENY)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceAccessService.load(requesterId, spaceId))
+                .thenReturn(new SpaceContext(space, WorkspaceRole.OWNER, DocumentAccessLevel.OWNER));
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(block));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of(parentId));
+        when(documentRepository.findAllForChainByIdIn(List.of(parentId))).thenReturn(List.of(parent));
+        when(accessGrantRepository.findUserGrantsByDocumentIdIn(List.of(parentId)))
+                .thenReturn(List.of());
+        when(permissionService.resolveIdentityAccessBatch(requesterId, List.of(parentId)))
+                .thenReturn(Map.of(parentId, DocumentAccessLevel.OWNER));
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertNull(row.inheritedFromId());
+        assertNull(row.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceKeepsInheritedPageSourceWhenCallerCanSeePage() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document parent = Document.builder()
+                .id(parentId)
+                .creator(requester)
+                .title("Parent")
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(space)
+                .parent(parent)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant block = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.DENY)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(spaceId, requesterId))
+                .thenReturn(true);
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(block));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of(parentId));
+        when(documentRepository.findAllForChainByIdIn(List.of(parentId))).thenReturn(List.of(parent));
+        when(accessGrantRepository.findUserGrantsByDocumentIdIn(List.of(parentId)))
+                .thenReturn(List.of());
+        when(permissionService.resolveIdentityAccessBatch(requesterId, List.of(parentId)))
+                .thenReturn(Map.of(parentId, DocumentAccessLevel.VIEW));
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertEquals(parentId, row.inheritedFromId());
+        assertEquals("Parent", row.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceHidesSpaceSourceWhenSourceSpaceCannotBeViewed() {
+        UUID requesterId = UUID.randomUUID();
+        UUID hiddenSpaceId = UUID.randomUUID();
+        UUID visibleSpaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space hiddenSpace = Space.builder()
+                .id(hiddenSpaceId)
+                .name("Hidden")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        Space visibleSpace = Space.builder()
+                .id(visibleSpaceId)
+                .name("Visible")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(hiddenSpace)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant block = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.DENY)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(visibleSpace);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(visibleSpaceId, requesterId))
+                .thenReturn(true);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(hiddenSpaceId, requesterId))
+                .thenReturn(false);
+        when(spaceAccessService.load(requesterId, hiddenSpaceId))
+                .thenReturn(new SpaceContext(hiddenSpace, WorkspaceRole.MEMBER, null));
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(visibleSpaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(block));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of());
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertNull(row.inheritedFromId());
+        assertNull(row.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void listCollaborators_publicSpaceWithoutEffectiveAudienceLeavesDirectRowUnattributed() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(space)
+                .workspaceInheritBlocked(true)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant grant = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.ALLOW)
+                .accessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(spaceId, requesterId))
+                .thenReturn(true);
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of());
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(grant));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of());
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        assertNull(roster.get(0).inheritedFromId());
+        assertNull(roster.get(0).inheritedAccessLevel());
+        verify(documentRepository, Mockito.times(1)).findAncestorChainIds(documentId);
+    }
+
+    @Test
+    void listCollaborators_publicSpaceDirectUserAlreadyHandledBySpaceMembers() {
+        UUID requesterId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID collaboratorId = UUID.randomUUID();
+        Space space = Space.builder()
+                .id(spaceId)
+                .name("Product")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        User requester =
+                User.builder().id(requesterId).passwordHash("$2a$12$hash").build();
+        User collaborator = User.builder()
+                .id(collaboratorId)
+                .email("collaborator@example.com")
+                .displayName("Collaborator")
+                .passwordHash("$2a$12$hash")
+                .build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .title("Roadmap")
+                .creator(requester)
+                .space(space)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        AccessGrant grant = AccessGrant.builder()
+                .id(UUID.randomUUID())
+                .document(doc)
+                .user(collaborator)
+                .effect(AccessGrantEffect.ALLOW)
+                .accessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+        SpaceMember member = SpaceMember.builder()
+                .id(UUID.randomUUID())
+                .space(space)
+                .user(collaborator)
+                .accessLevel(DocumentAccessLevel.EDIT)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(requesterId, documentId))
+                .thenReturn(doc);
+        when(permissionService.resolveSpace(doc)).thenReturn(space);
+        when(spaceMemberRepository.existsBySpace_IdAndUser_Id(spaceId, requesterId))
+                .thenReturn(true);
+        when(spaceMemberRepository.findAllBySpace_IdOrderByCreatedAtAsc(spaceId))
+                .thenReturn(List.of(member));
+        when(accessGrantRepository.findUserGrantsByDocumentId(documentId)).thenReturn(List.of(grant));
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of());
+
+        List<CollaboratorResponse> roster = sharingService.listCollaborators(requesterId, documentId);
+
+        assertEquals(1, roster.size());
+        CollaboratorResponse row = roster.get(0);
+        assertEquals(collaboratorId, row.userId());
+        assertEquals(spaceId, row.inheritedFromId());
+        assertEquals("Product", row.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, row.inheritedAccessLevel());
+    }
+
+    @Test
+    void getSharingSettings_linkAncestorAccessBatchNull_hidesItsProvenance() {
+        UUID actorId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .title("Secret parent")
+                .generalAccessMode(DocumentGeneralAccessMode.ANYONE_WITH_LINK)
+                .linkAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document child = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .parent(parent)
+                .generalAccessMode(DocumentGeneralAccessMode.RESTRICTED)
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(actorId, child.getId()))
+                .thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+        when(permissionService.resolveIdentityAccessBatch(actorId, List.of(parent.getId())))
+                .thenReturn(null);
+
+        SharingSettingsResponse response = settingsService.getSharingSettings(actorId, child.getId());
+
+        assertTrue(response.inherited());
+        assertNull(response.inheritedFromId());
+        assertNull(response.inheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, response.linkAccessLevel());
+    }
+
+    @Test
+    void getSharingSettings_workspaceAncestorAccessBatchNull_hidesSource() {
+        UUID actorId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .title("Parent Wiki")
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document child = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .parent(parent)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.RESTRICTED)
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(actorId, child.getId()))
+                .thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+        when(permissionService.resolveIdentityAccessBatch(actorId, List.of(parent.getId())))
+                .thenReturn(null);
+
+        SharingSettingsResponse response = settingsService.getSharingSettings(actorId, child.getId());
+
+        assertTrue(response.workspaceInherited());
+        assertNull(response.workspaceInheritedFromId());
+        assertNull(response.workspaceInheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, response.workspaceAccessLevel());
+    }
+
+    @Test
+    void getSharingSettings_workspaceAncestorAccessBatchMissingKey_hidesSource() {
+        UUID actorId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        User owner = User.builder().id(ownerId).passwordHash("$2a$12$hash").build();
+        Document parent = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .title("Parent Wiki")
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS)
+                .workspaceAccessLevel(DocumentAccessLevel.EDIT)
+                .build();
+        Document child = Document.builder()
+                .id(UUID.randomUUID())
+                .creator(owner)
+                .parent(parent)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.RESTRICTED)
+                .build();
+
+        when(permissionService.requireReadAccessIncludingTrash(actorId, child.getId()))
+                .thenReturn(child);
+        stubAncestorChain(child, List.of(parent), List.of());
+        when(permissionService.resolveIdentityAccessBatch(actorId, List.of(parent.getId())))
+                .thenReturn(Map.of());
+
+        SharingSettingsResponse response = settingsService.getSharingSettings(actorId, child.getId());
+
+        assertTrue(response.workspaceInherited());
+        assertNull(response.workspaceInheritedFromId());
+        assertNull(response.workspaceInheritedFromTitle());
+        assertEquals(DocumentAccessLevel.EDIT, response.workspaceAccessLevel());
+    }
+
+    @Test
+    void updateSharingSettings_workspaceBlockWithoutAncestorGrant_isNormalizedAway() {
+        UUID actorId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        User owner = User.builder().id(actorId).passwordHash("$2a$12$hash").build();
+        Document doc = Document.builder()
+                .id(documentId)
+                .creator(owner)
+                .workspaceAccessMode(DocumentWorkspaceAccessMode.RESTRICTED)
+                .build();
+
+        when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(doc);
+        when(documentRepository.save(doc)).thenReturn(doc);
+        when(documentRepository.findAncestorChainIds(documentId)).thenReturn(List.of());
+
+        SharingSettingsResponse response = settingsService.updateSharingSettings(
+                actorId,
+                documentId,
+                new SharingSettingsUpdateRequest(
+                        null, null, null, DocumentWorkspaceAccessMode.RESTRICTED, null, true, null, null));
+
+        assertFalse(doc.isWorkspaceInheritBlocked());
+        assertFalse(response.workspaceInheritBlocked());
     }
 
     private void stubAncestorChain(Document target, List<Document> ancestors, List<AccessGrant> rows) {

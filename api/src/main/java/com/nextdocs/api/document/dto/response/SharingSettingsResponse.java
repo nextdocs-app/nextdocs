@@ -58,7 +58,20 @@ public record SharingSettingsResponse(
         UUID workspaceInheritedFromId,
 
         @Schema(description = "Title of the ancestor page or name of the space that provides workspace-member access")
-        String workspaceInheritedFromTitle) {
+        String workspaceInheritedFromTitle,
+
+        @Schema(
+                description = "Access level of the nearest reachable ancestor link, even when this"
+                        + " page overrides or blocks it or the caller may not see the source")
+        DocumentAccessLevel inheritedLinkAccessLevel,
+
+        @Schema(description = "Expiry of the nearest reachable ancestor link, compared by instant")
+        OffsetDateTime inheritedLinkExpiresAt,
+
+        @Schema(
+                description = "Access level inherited on the workspace-member channel from the"
+                        + " nearest ancestor page or anchoring public space")
+        DocumentAccessLevel workspaceInheritedAccessLevel) {
 
     public SharingSettingsResponse(
             DocumentGeneralAccessMode generalAccessMode, DocumentAccessLevel linkAccessLevel, boolean hasActiveLink) {
@@ -75,6 +88,9 @@ public record SharingSettingsResponse(
                 null,
                 false,
                 false,
+                null,
+                null,
+                null,
                 null,
                 null,
                 null);
@@ -101,6 +117,9 @@ public record SharingSettingsResponse(
                 null,
                 false,
                 false,
+                null,
+                null,
+                null,
                 null,
                 null,
                 null);
