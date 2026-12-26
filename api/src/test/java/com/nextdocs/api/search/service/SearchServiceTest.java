@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -18,6 +20,7 @@ import com.nextdocs.api.common.exception.ApiException;
 import com.nextdocs.api.common.exception.ErrorCode;
 import com.nextdocs.api.search.config.SearchProperties;
 import com.nextdocs.api.search.dto.request.SearchFilters;
+import com.nextdocs.api.search.dto.request.SearchScope;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
 import com.nextdocs.api.search.dto.response.SearchTextSegmentResponse;
@@ -40,6 +43,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -63,6 +67,9 @@ class SearchServiceTest {
     @Mock
     private SpaceRepository spaceRepository;
 
+    @Mock
+    private SearchScopeAuthorizer scopeAuthorizer;
+
     @InjectMocks
     private SearchService searchService;
 
@@ -80,7 +87,7 @@ class SearchServiceTest {
     }
 
     private static SearchQueryParams params(String query, Integer limit, Integer offset) {
-        return new SearchQueryParams(query, null, limit, offset);
+        return new SearchQueryParams(query, null, null, null, limit, offset);
     }
 
     private void memberOfWorkspace() {
@@ -99,6 +106,31 @@ class SearchServiceTest {
         assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void masksDisabledEndpointBeforeFilterValidationOrAuthorization() {
+        when(properties.isEnabled()).thenReturn(false);
+        SearchQueryParams badFilters =
+                new SearchQueryParams("auth", true, List.of("not-a-uuid"), List.of("bad"), null, null);
+
+        assertThatThrownBy(() -> searchService.search(userId, badFilters))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void rejectsMalformedFilterUuidsBeforeWorkspaceLookup() {
+        SearchQueryParams badSpace = new SearchQueryParams("auth", true, List.of("bad-uuid"), null, null, null);
+        assertThatThrownBy(() -> searchService.search(userId, badSpace))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.VALIDATION_FAILED);
+
+        verify(workspaceAccessService, never()).requireMember(any());
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any());
         verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
@@ -192,15 +224,18 @@ class SearchServiceTest {
     }
 
     @Test
-    void forwardsTitleOnlyFilter() {
+    void authorizesScopeBeforeSearchingAndMapsFilters() {
         memberOfWorkspace();
-        SearchQueryParams params = new SearchQueryParams("auth", true, null, null);
+        UUID spaceId = UUID.randomUUID();
+        UUID pageId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams(
+                "auth", true, List.of(spaceId.toString(), spaceId.toString()), List.of(pageId.toString()), null, null);
         when(repository.search(
                         eq(workspaceId),
                         eq(userId),
                         eq("auth"),
                         eq("auth:*"),
-                        eq(new SearchFilters(true)),
+                        any(SearchFilters.class),
                         eq(21),
                         eq(0),
                         anyLong()))
@@ -212,20 +247,17 @@ class SearchServiceTest {
         assertThat(response.items()).isEmpty();
         assertThat(response.hasMore()).isFalse();
         assertThat(response.nextOffset()).isZero();
-        verify(repository)
-                .search(
-                        eq(workspaceId),
-                        eq(userId),
-                        eq("auth"),
-                        eq("auth:*"),
-                        eq(new SearchFilters(true)),
-                        eq(21),
-                        eq(0),
-                        anyLong());
+
+        SearchFilters expected = new SearchFilters(true, new SearchScope.Locations(Set.of(spaceId), Set.of(pageId)));
+        InOrder order = inOrder(scopeAuthorizer, repository);
+        order.verify(repository).applyRemainingBudget(anyLong());
+        order.verify(scopeAuthorizer).authorize(userId, workspaceId, expected.scope());
+        order.verify(repository)
+                .search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(expected), eq(21), eq(0), anyLong());
     }
 
     @Test
-    void sharesOneDeadlineAcrossSearchAndEnrich() {
+    void sharesOneDeadlineAcrossAuthSearchAndEnrich() {
         memberOfWorkspace();
         SearchRow hit = row("Doc");
         when(repository.search(
@@ -281,6 +313,36 @@ class SearchServiceTest {
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
         verify(repository, never()).findBreadcrumbs(any(), any());
+    }
+
+    @Test
+    void mapsScopeAuthorizationTimeoutToDegradedSearch() {
+        memberOfWorkspace();
+        SearchQueryParams queryParams =
+                new SearchQueryParams("auth", null, List.of(UUID.randomUUID().toString()), null, null, null);
+        doThrow(new QueryTimeoutException("statement timeout"))
+                .when(scopeAuthorizer)
+                .authorize(eq(userId), eq(workspaceId), any(SearchScope.class));
+
+        assertThatThrownBy(() -> searchService.search(userId, queryParams))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void propagatesScopeAuthorizationNotFoundWithoutSearching() {
+        memberOfWorkspace();
+        UUID spaceId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams("auth", null, List.of(spaceId.toString()), null, null, null);
+        doThrow(new ApiException(ErrorCode.NOT_FOUND))
+                .when(scopeAuthorizer)
+                .authorize(userId, workspaceId, new SearchScope.Locations(Set.of(spaceId), Set.of()));
+
+        assertThatThrownBy(() -> searchService.search(userId, params))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
     @Test

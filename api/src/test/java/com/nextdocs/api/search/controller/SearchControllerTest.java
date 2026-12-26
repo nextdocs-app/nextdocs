@@ -95,8 +95,38 @@ class SearchControllerTest {
         SearchQueryParams params = captor.getValue();
         assertThat(params.query()).isEqualTo("auth");
         assertThat(params.titleOnly()).isFalse();
+        assertThat(params.spaceIds()).isNull();
+        assertThat(params.pageIds()).isNull();
         assertThat(params.limit()).isNull();
         assertThat(params.offset()).isNull();
+    }
+
+    @Test
+    void bindsRepeatedLocationFiltersAndTitleOnly() throws Exception {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        UUID p1 = UUID.randomUUID();
+        when(searchService.search(eq(userId), any(SearchQueryParams.class)))
+                .thenReturn(new SearchResponse("auth", List.of(), false, 0));
+
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "auth")
+                        .param("titleOnly", "true")
+                        .param("spaceId", s1.toString(), s2.toString())
+                        .param("pageId", p1.toString())
+                        .param("limit", "10")
+                        .param("offset", "5")
+                        .with(user(principal)))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<SearchQueryParams> captor = ArgumentCaptor.forClass(SearchQueryParams.class);
+        verify(searchService).search(eq(userId), captor.capture());
+        SearchQueryParams params = captor.getValue();
+        assertThat(params.titleOnly()).isTrue();
+        assertThat(params.spaceIds()).containsExactly(s1.toString(), s2.toString());
+        assertThat(params.pageIds()).containsExactly(p1.toString());
+        assertThat(params.limit()).isEqualTo(10);
+        assertThat(params.offset()).isEqualTo(5);
     }
 
     @Test

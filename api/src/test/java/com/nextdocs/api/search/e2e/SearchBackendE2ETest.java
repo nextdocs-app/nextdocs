@@ -29,7 +29,10 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -42,6 +45,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * End-to-end coverage of search against a real PostgreSQL database and the real migration
@@ -116,6 +120,9 @@ class SearchBackendE2ETest {
 
     @Autowired
     private NamedParameterJdbcTemplate jdbc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @Value("${app.yhub.service-token}")
     private String serviceToken;
@@ -324,19 +331,307 @@ class SearchBackendE2ETest {
                 .andExpect(jsonPath("$.data.items").isEmpty());
     }
 
-    private Actor member(Workspace workspace) {
+    @Test
+    void multiSpaceFiltersReturnUnionAndEnforceContentMembershipGates() throws Exception {
+        Actor owner = owner();
+        Actor member = member(owner.workspace());
+        Actor customMember = member(owner.workspace());
+        Actor adminNotInCustom = memberWithRole(owner.workspace(), WorkspaceRole.ADMIN);
+        Actor nonMember = member(owner.workspace());
+
+        UUID publicSpace = createSpace(owner, "Public eng", "PUBLIC");
+        UUID customSpace = createSpace(owner, "Secret eng", "CUSTOM");
+        UUID otherPublic = createSpace(owner, "Other public", "PUBLIC");
+        UUID archivedSpace = createSpace(owner, "Archived eng", "CUSTOM");
+        addSpaceMember(customSpace, customMember.user().getId(), "VIEW");
+        addSpaceMember(archivedSpace, customMember.user().getId(), "VIEW");
+
+        UUID inPublic = createDocument(owner, "Saffron public root", publicSpace, null);
+        UUID inCustom = createDocument(owner, "Saffron custom root", customSpace, null);
+        UUID sharedOutOfCustom = createDocument(owner, "Saffron directly shared page", customSpace, null);
+        UUID inOther = createDocument(owner, "Saffron other root", otherPublic, null);
+        UUID inArchived = createDocument(owner, "Saffron archived root", archivedSpace, null);
+
+        // customMember is a member of customSpace, so their union includes both roots
+        // inside customSpace plus the selected publicSpace root.
+        assertSearchSpaceIds(member, List.of(publicSpace), List.of(inPublic));
+        assertSearchSpaceIds(
+                customMember, List.of(publicSpace, customSpace), List.of(inPublic, inCustom, sharedOutOfCustom));
+
+        // Non-member of a Custom space -> 404 even with a valid Public space also selected.
+        assertSpaceFilterStatus(nonMember, List.of(publicSpace, customSpace), 404);
+        assertSpaceFilterStatus(nonMember, List.of(customSpace), 404);
+
+        // Workspace ADMIN who never joined the Custom space also gets 404 (content != admin).
+        assertSpaceFilterStatus(adminNotInCustom, List.of(customSpace), 404);
+
+        // User with only a single shared page inside the Custom space is still not a space
+        // member: filtering by that space is 404, even though unscoped search finds the page.
+        grantPage(sharedOutOfCustom, owner.workspace(), nonMember.user(), owner.user(), DocumentAccessLevel.VIEW);
+        var unscoped = mockMvc.perform(
+                        get("/api/v1/search").param("q", "saffron").header("Authorization", bearer(nonMember)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(resultIds(unscoped.getResponse().getContentAsString())).contains(sharedOutOfCustom);
+        assertSpaceFilterStatus(nonMember, List.of(customSpace), 404);
+
+        // Missing / foreign space ids mask as 404.
+        assertSpaceFilterStatus(owner, List.of(UUID.randomUUID()), 404);
+        Actor foreignOwner = owner();
+        UUID foreignSpace = createSpace(foreignOwner, "Foreign space", "PUBLIC");
+        assertSpaceFilterStatus(owner, List.of(foreignSpace), 404);
+
+        // Archived space: a member can still filter it (content stays readable at VIEW).
+        mockMvc.perform(post("/api/v1/spaces/{id}/archive", archivedSpace).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "saffron")
+                        .param("spaceId", archivedSpace.toString())
+                        .header("Authorization", bearer(customMember)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].documentId").value(inArchived.toString()));
+    }
+
+    @Test
+    void multiPageFiltersIncludeSubtreesAndRejectTrashedCrossWorkspaceAndLinkOnlyIds() throws Exception {
+        Actor owner = owner();
+        Actor member = member(owner.workspace());
+        UUID p1 = createDocument(owner, "Bonsai trunk", null, null);
+        UUID c1 = createDocument(owner, "Bonsai branch", null, p1);
+        UUID sib = createDocument(owner, "Bonsai sibling outside", null, null);
+        UUID p2 = createDocument(owner, "Bonsai second trunk", null, null);
+        contentUpdated(p1, "bonsai body", false);
+        contentUpdated(c1, "bonsai body", false);
+        contentUpdated(sib, "bonsai body", false);
+        contentUpdated(p2, "bonsai body", false);
+
+        Set<UUID> expected = Set.of(p1, c1, p2);
+        var result = mockMvc.perform(get("/api/v1/search")
+                        .param("q", "bonsai")
+                        .param("pageId", p1.toString(), p2.toString())
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(resultIds(result.getResponse().getContentAsString())).containsExactlyInAnyOrderElementsOf(expected);
+
+        // Sibling outside p1 is never included even though it matches.
+        assertThat(resultIds(result.getResponse().getContentAsString())).doesNotContain(sib);
+
+        // Trashed id anywhere in the list -> 404 for the whole request.
+        UUID doomed = createDocument(owner, "Bonsai doomed", null, null);
+        mockMvc.perform(delete("/api/v1/documents/{id}", doomed).header("Authorization", bearer(owner)))
+                .andExpect(status().isNoContent());
+        assertPageFilterStatus(owner, List.of(p1, doomed), 404);
+
+        // Cross-workspace page id -> 404.
+        Actor otherOwner = owner();
+        UUID foreignPage = createDocument(otherOwner, "Foreign bonsai", null, null);
+        assertPageFilterStatus(owner, List.of(p1, foreignPage), 404);
+
+        // Link-only reader (public link enabled, no identity grant) -> 404 on pageId, and
+        // a workspace member who can read via link still cannot use it as a filter root.
+        UUID linkOnly = createDocument(owner, "Linkonly bonsai", null, null);
+        jdbc.update(
+                "UPDATE documents SET general_access_mode = 'ANYONE_WITH_LINK', link_access_level = 'VIEW' WHERE id = :id",
+                Map.of("id", linkOnly));
+        assertPageFilterStatus(member, List.of(linkOnly), 404);
+        assertPageFilterStatus(owner, List.of(linkOnly), 200);
+    }
+
+    @Test
+    void mixedSpaceAndPageFiltersReturnDeduplicatedOrUnion() throws Exception {
+        Actor owner = owner();
+        UUID s1 = createSpace(owner, "Mango space", "PUBLIC");
+        UUID r1 = createDocument(owner, "Mango root in space", s1, null);
+        UUID c1 = createDocument(owner, "Mango child inside space", null, r1);
+        UUID outside = createDocument(owner, "Mango page outside space", null, null);
+        UUID unselected = createDocument(owner, "Mango unrelated", null, null);
+
+        var result = mockMvc.perform(get("/api/v1/search")
+                        .param("q", "mango")
+                        // c1 overlaps s1, and both an inner and outer page are selected.
+                        .param("spaceId", s1.toString())
+                        .param("pageId", c1.toString(), outside.toString())
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        List<UUID> ids = resultIds(result.getResponse().getContentAsString());
+        assertThat(ids).containsExactlyInAnyOrder(r1, c1, outside);
+        assertThat(ids).doesNotHaveDuplicates();
+        assertThat(ids).doesNotContain(unselected);
+
+        // Location filters never make q optional.
+        mockMvc.perform(get("/api/v1/search").param("spaceId", s1.toString()).header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "   ")
+                        .param("spaceId", s1.toString())
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void invalidFilterParametersFailWithUniform400BeforeExistenceChecks() throws Exception {
+        Actor owner = owner();
+        createSpace(owner, "Cap space", "PUBLIC");
+
+        List<String> tooMany = new ArrayList<>();
+        for (int i = 0; i < 21; i++) {
+            tooMany.add(UUID.randomUUID().toString());
+        }
+        var overCap = mockMvc.perform(get("/api/v1/search")
+                        .param("q", "anything")
+                        .param("spaceId", tooMany.subList(0, 10).toArray(new String[0]))
+                        .param("pageId", tooMany.subList(10, 21).toArray(new String[0]))
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error").value("Request validation failed."))
+                .andReturn();
+        assertThat(overCap.getResponse().getContentAsString()).contains("At most 20");
+
+        // Exactly 20 passes filter validation and reaches the existence gate -> 404 for random ids.
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "anything")
+                        .param("pageId", tooMany.subList(0, 20).toArray(new String[0]))
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "x")
+                        .param("spaceId", "not-a-uuid")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error").value("Request validation failed."));
+
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "x")
+                        .param("pageId", "12345")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Request validation failed."));
+
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "x")
+                        .param("titleOnly", "maybe")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Request validation failed."));
+    }
+
+    private Actor memberWithRole(Workspace workspace, WorkspaceRole role) {
         String suffix = UUID.randomUUID().toString();
         User user = userRepository.saveAndFlush(User.builder()
-                .email("member-" + suffix + "@example.com")
-                .displayName("Member")
+                .email(role.name().toLowerCase() + "-" + suffix + "@example.com")
+                .displayName(role.name())
                 .passwordHash("$2a$12$hash")
                 .build());
         memberRepository.saveAndFlush(WorkspaceMember.builder()
                 .workspace(workspace)
                 .user(user)
-                .role(WorkspaceRole.MEMBER)
+                .role(role)
                 .build());
         return new Actor(user, workspace, jwtTokenProvider.generateAccessToken(user.getId(), user.getEmail()));
+    }
+
+    private Actor member(Workspace workspace) {
+        return memberWithRole(workspace, WorkspaceRole.MEMBER);
+    }
+
+    private UUID createSpace(Actor actor, String name, String accessMode) throws Exception {
+        String body = mockMvc.perform(post("/api/v1/spaces")
+                        .header("Authorization", bearer(actor))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + name + "\",\"accessMode\":\"" + accessMode + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return UUID.fromString(dataId(body));
+    }
+
+    private UUID createDocument(Actor actor, String title, UUID spaceId, UUID parentId) throws Exception {
+        UUID id = UUID.randomUUID();
+        StringBuilder json = new StringBuilder("{\"id\":\"")
+                .append(id)
+                .append("\",\"title\":\"")
+                .append(title)
+                .append("\"");
+        if (spaceId != null) {
+            json.append(",\"spaceId\":\"").append(spaceId).append("\"");
+        }
+        if (parentId != null) {
+            json.append(",\"parentId\":\"").append(parentId).append("\"");
+        }
+        json.append("}");
+        mockMvc.perform(post("/api/v1/documents")
+                        .header("Authorization", bearer(actor))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.toString()))
+                .andExpect(status().isCreated());
+        return id;
+    }
+
+    private void addSpaceMember(UUID spaceId, UUID userId, String level) {
+        jdbc.update(
+                "INSERT INTO space_members (space_id, user_id, access_level) VALUES (:spaceId, :userId, :level)",
+                Map.of("spaceId", spaceId, "userId", userId, "level", level));
+    }
+
+    private void grantPage(
+            UUID documentId, Workspace workspace, User grantee, User grantedBy, DocumentAccessLevel level) {
+        accessGrantRepository.saveAndFlush(AccessGrant.builder()
+                .workspace(workspace)
+                .document(documentRepository.getReferenceById(documentId))
+                .user(grantee)
+                .effect(AccessGrantEffect.ALLOW)
+                .accessLevel(level)
+                .createdBy(grantedBy)
+                .build());
+    }
+
+    private void assertSpaceFilterStatus(Actor actor, List<UUID> spaceIds, int expectedStatus) throws Exception {
+        assertFilterStatus(actor, "spaceId", spaceIds, expectedStatus);
+    }
+
+    private void assertPageFilterStatus(Actor actor, List<UUID> pageIds, int expectedStatus) throws Exception {
+        assertFilterStatus(actor, "pageId", pageIds, expectedStatus);
+    }
+
+    private void assertFilterStatus(Actor actor, String param, List<UUID> ids, int expectedStatus) throws Exception {
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "saffron")
+                        .param(param, ids.stream().map(UUID::toString).toArray(String[]::new))
+                        .header("Authorization", bearer(actor)))
+                .andExpect(status().is(expectedStatus));
+    }
+
+    private void assertSearchSpaceIds(Actor actor, List<UUID> spaceIds, List<UUID> expectedDocIds) throws Exception {
+        var result = mockMvc.perform(get("/api/v1/search")
+                        .param("q", "saffron")
+                        .param("spaceId", spaceIds.stream().map(UUID::toString).toArray(String[]::new))
+                        .header("Authorization", bearer(actor)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(resultIds(result.getResponse().getContentAsString()))
+                .containsExactlyInAnyOrderElementsOf(expectedDocIds);
+    }
+
+    private List<UUID> resultIds(String body) throws Exception {
+        Map<?, ?> parsed = objectMapper.readValue(body, Map.class);
+        List<?> items = (List<?>) ((Map<?, ?>) parsed.get("data")).get("items");
+        List<UUID> ids = new ArrayList<>();
+        for (Object item : items) {
+            ids.add(UUID.fromString((String) ((Map<?, ?>) item).get("documentId")));
+        }
+        return ids;
+    }
+
+    private String dataId(String body) throws Exception {
+        Map<?, ?> parsed = objectMapper.readValue(body, Map.class);
+        return (String) ((Map<?, ?>) parsed.get("data")).get("id");
     }
 
     private UUID createDocument(Actor actor, String title) throws Exception {

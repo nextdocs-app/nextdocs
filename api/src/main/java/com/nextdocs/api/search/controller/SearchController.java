@@ -8,6 +8,7 @@ import com.nextdocs.api.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Min;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -34,13 +35,15 @@ public class SearchController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam("q") String query,
             @RequestParam(value = "titleOnly", required = false, defaultValue = "false") Boolean titleOnly,
+            @RequestParam(value = "spaceId", required = false) List<String> spaceIds,
+            @RequestParam(value = "pageId", required = false) List<String> pageIds,
             // The service clamps to app.search.max-page-size; a fixed annotation here
             // would reject a valid request whenever the property is raised.
             @RequestParam(value = "limit", required = false) @Min(1) Integer limit,
             // Offset is clamped by the service to its own ceiling (1000), like the
             // limits above, so configuration and validation cannot disagree.
             @RequestParam(value = "offset", required = false) @Min(0) Integer offset) {
-        SearchQueryParams params = new SearchQueryParams(query, titleOnly, limit, offset);
+        SearchQueryParams params = new SearchQueryParams(query, titleOnly, spaceIds, pageIds, limit, offset);
         return ResponseEntity.ok(ApiResponse.ok(searchService.search(principal.getId(), params)));
     }
 }
