@@ -7,8 +7,12 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -18,6 +22,7 @@ import com.nextdocs.api.common.exception.ApiException;
 import com.nextdocs.api.common.exception.ErrorCode;
 import com.nextdocs.api.search.config.SearchProperties;
 import com.nextdocs.api.search.dto.request.SearchFilters;
+import com.nextdocs.api.search.dto.request.SearchScope;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
 import com.nextdocs.api.search.dto.response.SearchTextSegmentResponse;
@@ -32,6 +37,7 @@ import com.nextdocs.api.workspace.entity.Workspace;
 import com.nextdocs.api.workspace.entity.WorkspaceMember;
 import com.nextdocs.api.workspace.service.WorkspaceAccessService;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -40,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -63,6 +70,9 @@ class SearchServiceTest {
     @Mock
     private SpaceRepository spaceRepository;
 
+    @Mock
+    private SearchScopeAuthorizer scopeAuthorizer;
+
     @InjectMocks
     private SearchService searchService;
 
@@ -80,13 +90,13 @@ class SearchServiceTest {
     }
 
     private static SearchQueryParams params(String query, Integer limit, Integer offset) {
-        return new SearchQueryParams(query, null, limit, offset);
+        return new SearchQueryParams(query, null, null, null, limit, offset);
     }
 
     private void memberOfWorkspace() {
-        Workspace workspace = org.mockito.Mockito.mock(Workspace.class);
+        Workspace workspace = mock(Workspace.class);
         lenient().when(workspace.getId()).thenReturn(workspaceId);
-        WorkspaceMember member = org.mockito.Mockito.mock(WorkspaceMember.class);
+        WorkspaceMember member = mock(WorkspaceMember.class);
         lenient()
                 .when(workspaceAccessService.requireMember(userId))
                 .thenReturn(new WorkspaceAccessService.Membership(workspace, member));
@@ -99,6 +109,31 @@ class SearchServiceTest {
         assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void masksDisabledEndpointBeforeFilterValidationOrAuthorization() {
+        when(properties.isEnabled()).thenReturn(false);
+        SearchQueryParams badFilters =
+                new SearchQueryParams("auth", true, List.of("not-a-uuid"), List.of("bad"), null, null);
+
+        assertThatThrownBy(() -> searchService.search(userId, badFilters))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any(), any());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void rejectsMalformedFilterUuidsBeforeWorkspaceLookup() {
+        SearchQueryParams badSpace = new SearchQueryParams("auth", true, List.of("bad-uuid"), null, null, null);
+        assertThatThrownBy(() -> searchService.search(userId, badSpace))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.VALIDATION_FAILED);
+
+        verify(workspaceAccessService, never()).requireMember(any());
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any(), any());
         verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
@@ -192,15 +227,18 @@ class SearchServiceTest {
     }
 
     @Test
-    void forwardsTitleOnlyFilter() {
+    void authorizesScopeBeforeSearchingAndMapsFilters() {
         memberOfWorkspace();
-        SearchQueryParams params = new SearchQueryParams("auth", true, null, null);
+        UUID spaceId = UUID.randomUUID();
+        UUID pageId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams(
+                "auth", true, List.of(spaceId.toString(), spaceId.toString()), List.of(pageId.toString()), null, null);
         when(repository.search(
                         eq(workspaceId),
                         eq(userId),
                         eq("auth"),
                         eq("auth:*"),
-                        eq(new SearchFilters(true)),
+                        any(SearchFilters.class),
                         eq(21),
                         eq(0),
                         anyLong()))
@@ -212,20 +250,64 @@ class SearchServiceTest {
         assertThat(response.items()).isEmpty();
         assertThat(response.hasMore()).isFalse();
         assertThat(response.nextOffset()).isZero();
-        verify(repository)
+
+        SearchFilters expected = new SearchFilters(true, new SearchScope.Locations(Set.of(spaceId), Set.of(pageId)));
+        ArgumentCaptor<Runnable> beforeStatement = ArgumentCaptor.forClass(Runnable.class);
+        ArgumentCaptor<Long> searchDeadline = ArgumentCaptor.forClass(Long.class);
+        InOrder order = inOrder(scopeAuthorizer, repository);
+        order.verify(scopeAuthorizer)
+                .authorize(eq(userId), eq(workspaceId), eq(expected.scope()), beforeStatement.capture());
+        order.verify(repository)
                 .search(
                         eq(workspaceId),
                         eq(userId),
                         eq("auth"),
                         eq("auth:*"),
-                        eq(new SearchFilters(true)),
+                        eq(expected),
                         eq(21),
                         eq(0),
-                        anyLong());
+                        searchDeadline.capture());
+        assertThat(response.filtersApplied()).isTrue();
+
+        beforeStatement.getValue().run();
+        verify(repository, times(2)).applyRemainingBudget(searchDeadline.getValue());
     }
 
     @Test
-    void sharesOneDeadlineAcrossSearchAndEnrich() {
+    void startsTheDeadlineBudgetBeforeTheMembershipLookup() {
+        memberOfWorkspace();
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of());
+
+        searchService.search(userId, params("auth", null, null));
+
+        InOrder order = inOrder(repository, workspaceAccessService);
+        order.verify(repository).applyRemainingBudget(anyLong());
+        order.verify(workspaceAccessService).requireMember(userId);
+    }
+
+    @Test
+    void mapsMembershipLookupTimeoutToDegradedSearch() {
+        when(workspaceAccessService.requireMember(userId))
+                .thenThrow(new QueryTimeoutException("statement timeout"));
+
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any(), any());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void sharesOneDeadlineAcrossAuthSearchAndEnrich() {
         memberOfWorkspace();
         SearchRow hit = row("Doc");
         when(repository.search(
@@ -256,12 +338,14 @@ class SearchServiceTest {
                         eq(0),
                         searchDeadline.capture());
         assertThat(budgetDeadlines.getAllValues()).hasSize(2).containsOnly(searchDeadline.getValue());
+        verify(repository).requireRemainingBudget(searchDeadline.getValue());
     }
 
     @Test
     void mapsExpiredBudgetBeforeEnrichToDegradedSearch() {
         memberOfWorkspace();
         SearchRow hit = row("Doc");
+        // The membership hook succeeds; the next hook, before breadcrumbs, blows the budget.
         doNothing()
                 .doThrow(new QueryTimeoutException("budget exhausted"))
                 .when(repository)
@@ -281,6 +365,132 @@ class SearchServiceTest {
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
         verify(repository, never()).findBreadcrumbs(any(), any());
+    }
+
+    @Test
+    void rejectsWorkWhoseDeadlineExpiredAfterEnrichment() {
+        memberOfWorkspace();
+        SearchRow hit = row("Doc");
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of(hit));
+        when(repository.findBreadcrumbs(List.of(hit.documentId()), userId)).thenReturn(List.of());
+        doThrow(new QueryTimeoutException("budget exhausted")).when(repository).requireRemainingBudget(anyLong());
+
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+    }
+
+    @Test
+    void mapsScopeAuthorizationTimeoutToDegradedSearch() {
+        memberOfWorkspace();
+        SearchQueryParams queryParams =
+                new SearchQueryParams("auth", null, List.of(UUID.randomUUID().toString()), null, null, null);
+        doThrow(new QueryTimeoutException("statement timeout"))
+                .when(scopeAuthorizer)
+                .authorize(eq(userId), eq(workspaceId), any(SearchScope.class), any(Runnable.class));
+
+        assertThatThrownBy(() -> searchService.search(userId, queryParams))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void propagatesScopeAuthorizationNotFoundWithoutSearching() {
+        memberOfWorkspace();
+        UUID spaceId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams("auth", null, List.of(spaceId.toString()), null, null, null);
+        doThrow(new ApiException(ErrorCode.NOT_FOUND))
+                .when(scopeAuthorizer)
+                .authorize(eq(userId), eq(workspaceId), any(SearchScope.class), any(Runnable.class));
+
+        assertThatThrownBy(() -> searchService.search(userId, params))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void refreshesTheSharedBudgetBeforeSpaceEnrichmentAndChecksItAtTheEnd() {
+        UUID documentId = UUID.randomUUID();
+        UUID spaceId = UUID.randomUUID();
+        SearchRow hit = new SearchRow(documentId, "Auth guide", null, null, null, null, null, OffsetDateTime.now());
+        List<String> events = new ArrayList<>();
+        ArgumentCaptor<Long> deadline = ArgumentCaptor.forClass(Long.class);
+        doAnswer(invocation -> {
+            events.add("budget");
+            return null;
+        })
+                .when(repository)
+                .applyRemainingBudget(anyLong());
+        Workspace workspace = mock(Workspace.class);
+        lenient().when(workspace.getId()).thenReturn(workspaceId);
+        when(workspaceAccessService.requireMember(userId)).thenAnswer(invocation -> {
+            events.add("member");
+            return new WorkspaceAccessService.Membership(workspace, mock(WorkspaceMember.class));
+        });
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        deadline.capture()))
+                .thenAnswer(invocation -> {
+                    events.add("search");
+                    return List.of(hit);
+                });
+        when(repository.findBreadcrumbs(List.of(documentId), userId)).thenAnswer(invocation -> {
+            events.add("breadcrumbs");
+            return List.of(new BreadcrumbRow(documentId, documentId, "Auth guide", spaceId, 0));
+        });
+        Space space = Space.builder().id(spaceId).name("Engineering").build();
+        when(spaceRepository.findAllById(Set.of(spaceId))).thenAnswer(invocation -> {
+            events.add("spaces");
+            return List.of(space);
+        });
+        when(spaceAccessService.visibleSpaceIds(eq(userId), eq(List.of(space)), any(Runnable.class)))
+                .thenAnswer(invocation -> {
+                    // Simulate the access service refreshing the shared budget before its reads.
+                    ((Runnable) invocation.getArgument(2)).run();
+                    events.add("visibleSpaces");
+                    return Set.of(spaceId);
+                });
+        doAnswer(invocation -> {
+            events.add("deadlineCheck");
+            return null;
+        })
+                .when(repository)
+                .requireRemainingBudget(anyLong());
+
+        searchService.search(userId, params("auth", null, null));
+
+        assertThat(events)
+                .containsExactly(
+                        "budget",
+                        "member",
+                        "search",
+                        "budget",
+                        "breadcrumbs",
+                        "budget",
+                        "spaces",
+                        "budget",
+                        "visibleSpaces",
+                        "deadlineCheck");
+        verify(spaceAccessService).visibleSpaceIds(eq(userId), eq(List.of(space)), any(Runnable.class));
+        verify(repository).requireRemainingBudget(deadline.getValue());
+        verify(repository, times(4)).applyRemainingBudget(deadline.getValue());
     }
 
     @Test

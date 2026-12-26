@@ -6,6 +6,7 @@ import com.nextdocs.api.pageicon.PageIconType;
 import com.nextdocs.api.pageicon.dto.response.PageIconResponse;
 import com.nextdocs.api.search.config.SearchProperties;
 import com.nextdocs.api.search.dto.request.SearchFilters;
+import com.nextdocs.api.search.dto.request.SearchScope;
 import com.nextdocs.api.search.dto.response.SearchBreadcrumbResponse;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
@@ -54,13 +55,20 @@ public class SearchService {
     private static final int MAX_OFFSET = 1000;
 
     /** Raw query parameters carried together so new filters do not widen the signature. */
-    public record SearchQueryParams(String query, Boolean titleOnly, Integer limit, Integer offset) {}
+    public record SearchQueryParams(
+            String query,
+            Boolean titleOnly,
+            List<String> spaceIds,
+            List<String> pageIds,
+            Integer limit,
+            Integer offset) {}
 
     private final SearchProperties properties;
     private final WorkspaceAccessService workspaceAccessService;
     private final DocumentSearchRepository repository;
     private final SpaceAccessService spaceAccessService;
     private final SpaceRepository spaceRepository;
+    private final SearchScopeAuthorizer scopeAuthorizer;
 
     @Transactional(readOnly = true)
     public SearchResponse search(UUID userId, SearchQueryParams params) {
@@ -73,7 +81,7 @@ public class SearchService {
             // so a paging client would never see the set end.
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "Offset must be between 0 and " + MAX_OFFSET + ".");
         }
-        SearchFilters filters = SearchFilters.from(params.titleOnly());
+        SearchFilters filters = SearchFilters.from(params.titleOnly(), params.spaceIds(), params.pageIds());
         long startedAt = System.nanoTime();
         long deadline = startedAt
                 + Duration.ofMillis(Math.max(1, properties.getStatementTimeoutMs()))
@@ -84,6 +92,10 @@ public class SearchService {
             return workspaceAccessService.requireMember(userId).workspace().getId();
         });
         String prefix = SearchQueries.prefixQuery(query);
+        withSearchTimeout(() -> {
+            scopeAuthorizer.authorize(userId, workspaceId, filters.scope(), beforeStatement);
+            return null;
+        });
         // One extra row answers hasMore without a COUNT over every match.
         List<SearchRow> rows = withSearchTimeout(
                 () -> repository.search(workspaceId, userId, query, prefix, filters, pageSize + 1, start, deadline));
@@ -101,18 +113,34 @@ public class SearchService {
             return null;
         });
 
+        int spaceFilterCount;
+        int pageFilterCount;
+        switch (filters.scope()) {
+            case SearchScope.Workspace ignored -> {
+                spaceFilterCount = 0;
+                pageFilterCount = 0;
+            }
+            case SearchScope.Locations locations -> {
+                spaceFilterCount = locations.spaceIds().size();
+                pageFilterCount = locations.pageIds().size();
+            }
+        }
+
         // DEBUG, not INFO: one line per request would be the hottest line in the service once
         // as-you-type search is in use. The query text can hold sensitive strings, so only
         // its shape is logged, at any level.
         log.debug(
-                "Search queryLength={} hasPrefix={} titleOnly={} hits={} hasMore={} tookMs={}",
+                "Search queryLength={} hasPrefix={} titleOnly={} spaceFilterCount={} pageFilterCount={}"
+                        + " hits={} hasMore={} tookMs={}",
                 query.codePointCount(0, query.length()),
                 prefix != null,
                 filters.titleOnly(),
+                spaceFilterCount,
+                pageFilterCount,
                 items.size(),
                 hasMore,
                 (System.nanoTime() - startedAt) / 1_000_000);
-        return new SearchResponse(query, items, hasMore, start + items.size());
+        return new SearchResponse(query, items, hasMore, start + items.size(), true);
     }
 
     private void requireEnabled() {
