@@ -1,5 +1,10 @@
 package com.nextdocs.api.search.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -12,6 +17,7 @@ import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
 import com.nextdocs.api.search.dto.response.SearchTextSegmentResponse;
 import com.nextdocs.api.search.service.SearchService;
+import com.nextdocs.api.search.service.SearchService.SearchQueryParams;
 import com.nextdocs.api.security.JwtTokenProvider;
 import com.nextdocs.api.security.UserPrincipal;
 import com.nextdocs.api.user.entity.User;
@@ -21,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -64,7 +71,7 @@ class SearchControllerTest {
     }
 
     @Test
-    void searchWrapsHitsInTheApiEnvelope() throws Exception {
+    void searchWrapsHitsInTheApiEnvelopeAndBindsDefaults() throws Exception {
         UUID documentId = UUID.randomUUID();
         SearchHitResponse hit = new SearchHitResponse(
                 documentId,
@@ -74,7 +81,7 @@ class SearchControllerTest {
                 null,
                 null,
                 OffsetDateTime.now());
-        when(searchService.search(userId, "auth", null, null))
+        when(searchService.search(eq(userId), any(SearchQueryParams.class)))
                 .thenReturn(new SearchResponse("auth", List.of(hit), false, 0));
 
         mockMvc.perform(get("/api/v1/search").param("q", "auth").with(user(principal)))
@@ -82,6 +89,27 @@ class SearchControllerTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.query").value("auth"))
                 .andExpect(jsonPath("$.data.items[0].documentId").value(documentId.toString()));
+
+        ArgumentCaptor<SearchQueryParams> captor = ArgumentCaptor.forClass(SearchQueryParams.class);
+        verify(searchService).search(eq(userId), captor.capture());
+        SearchQueryParams params = captor.getValue();
+        assertThat(params.query()).isEqualTo("auth");
+        assertThat(params.titleOnly()).isFalse();
+        assertThat(params.limit()).isNull();
+        assertThat(params.offset()).isNull();
+    }
+
+    @Test
+    void invalidTitleOnlyReturnsUniformValidationError() throws Exception {
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "auth")
+                        .param("titleOnly", "maybe")
+                        .with(user(principal)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error").value(ErrorCode.VALIDATION_FAILED.defaultMessage()));
+
+        verify(searchService, never()).search(any(), any());
     }
 
     @Test
@@ -96,7 +124,7 @@ class SearchControllerTest {
 
     @Test
     void validationFailuresUseTheUniformErrorShape() throws Exception {
-        when(searchService.search(userId, "a", null, null))
+        when(searchService.search(eq(userId), any(SearchQueryParams.class)))
                 .thenThrow(
                         new ApiException(ErrorCode.VALIDATION_FAILED, "Query must be between 1 and 200 characters."));
 

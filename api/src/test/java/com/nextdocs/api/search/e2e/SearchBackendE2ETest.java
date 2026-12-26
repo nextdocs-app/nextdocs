@@ -269,6 +269,61 @@ class SearchBackendE2ETest {
         return new Actor(user, workspace, jwtTokenProvider.generateAccessToken(user.getId(), user.getEmail()));
     }
 
+    @Test
+    void titleOnlyFiltersBodyMatchesAcrossCreateRenameAndContentUpdate() throws Exception {
+        Actor owner = owner();
+        UUID documentId = createDocument(owner, "Aurora guide");
+
+        // Before any body is indexed: title-only finds the live title with snippet: [].
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "aurora")
+                        .param("titleOnly", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].documentId").value(documentId.toString()))
+                .andExpect(jsonPath("$.data.items[0].snippet").isArray())
+                .andExpect(jsonPath("$.data.items[0].snippet").isEmpty())
+                .andExpect(jsonPath("$.data.items[0].title[0].match").value(true));
+
+        contentUpdated(documentId, "nebula appears only in body", false);
+
+        // A body-only term is excluded by titleOnly=true and returned without it.
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "nebula")
+                        .param("titleOnly", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty());
+        assertSearchHits(owner, "nebula", documentId);
+
+        // Rename updates the title vector immediately and keeps the body out of titleOnly.
+        mockMvc.perform(patch("/api/v1/documents/{id}", documentId)
+                        .header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Polaris handbook\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "aurora")
+                        .param("titleOnly", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty());
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "polaris")
+                        .param("titleOnly", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].documentId").value(documentId.toString()))
+                .andExpect(jsonPath("$.data.items[0].snippet").isEmpty());
+        mockMvc.perform(get("/api/v1/search")
+                        .param("q", "nebula")
+                        .param("titleOnly", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty());
+    }
+
     private Actor member(Workspace workspace) {
         String suffix = UUID.randomUUID().toString();
         User user = userRepository.saveAndFlush(User.builder()

@@ -5,6 +5,7 @@ import com.nextdocs.api.common.exception.ErrorCode;
 import com.nextdocs.api.pageicon.PageIconType;
 import com.nextdocs.api.pageicon.dto.response.PageIconResponse;
 import com.nextdocs.api.search.config.SearchProperties;
+import com.nextdocs.api.search.dto.request.SearchFilters;
 import com.nextdocs.api.search.dto.response.SearchBreadcrumbResponse;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
@@ -52,6 +53,9 @@ public class SearchService {
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_OFFSET = 1000;
 
+    /** Raw query parameters carried together so new filters do not widen the signature. */
+    public record SearchQueryParams(String query, Boolean titleOnly, Integer limit, Integer offset) {}
+
     private final SearchProperties properties;
     private final WorkspaceAccessService workspaceAccessService;
     private final DocumentSearchRepository repository;
@@ -59,53 +63,52 @@ public class SearchService {
     private final SpaceRepository spaceRepository;
 
     @Transactional(readOnly = true)
-    public SearchResponse search(UUID userId, String rawQuery, Integer limit, Integer offset) {
+    public SearchResponse search(UUID userId, SearchQueryParams params) {
         requireEnabled();
-        String query = requireQuery(rawQuery, 1);
-        int pageSize = clamp(limit == null ? DEFAULT_LIMIT : limit, 1, properties.getMaxPageSize());
-        int start = offset == null ? 0 : offset;
+        String query = requireQuery(params.query(), 1);
+        int pageSize = clamp(params.limit() == null ? DEFAULT_LIMIT : params.limit(), 1, properties.getMaxPageSize());
+        int start = params.offset() == null ? 0 : params.offset();
         if (start < 0 || start > MAX_OFFSET) {
             // Clamping would serve the same last page for every offset beyond the ceiling,
             // so a paging client would never see the set end.
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "Offset must be between 0 and " + MAX_OFFSET + ".");
         }
-        UUID workspaceId =
-                workspaceAccessService.requireMember(userId).workspace().getId();
-        String prefix = SearchQueries.prefixQuery(query);
-
+        SearchFilters filters = SearchFilters.from(params.titleOnly());
         long startedAt = System.nanoTime();
         long deadline = startedAt
                 + Duration.ofMillis(Math.max(1, properties.getStatementTimeoutMs()))
                         .toNanos();
-        withSearchTimeout(() -> {
-            repository.applyRemainingBudget(deadline);
-            return null;
+        Runnable beforeStatement = () -> repository.applyRemainingBudget(deadline);
+        UUID workspaceId = withSearchTimeout(() -> {
+            beforeStatement.run();
+            return workspaceAccessService.requireMember(userId).workspace().getId();
         });
+        String prefix = SearchQueries.prefixQuery(query);
         // One extra row answers hasMore without a COUNT over every match.
         List<SearchRow> rows = withSearchTimeout(
-                () -> repository.search(workspaceId, userId, query, prefix, pageSize + 1, start, deadline));
+                () -> repository.search(workspaceId, userId, query, prefix, filters, pageSize + 1, start, deadline));
         boolean pageFilled = rows.size() > pageSize;
         List<SearchRow> page = pageFilled ? rows.subList(0, pageSize) : rows;
         // A next page past the offset ceiling cannot be requested, so advertising it would
         // offer a control whose only possible answer is a validation error.
         boolean hasMore = pageFilled && start + pageSize <= MAX_OFFSET;
 
-        Enrichment enrichment = withSearchTimeout(() -> {
-            if (!page.isEmpty()) {
-                repository.applyRemainingBudget(deadline);
-            }
-            return enrich(page, userId);
-        });
+        Enrichment enrichment = withSearchTimeout(() -> enrich(page, userId, beforeStatement));
         List<SearchHitResponse> items =
                 page.stream().map(row -> toHit(row, enrichment)).toList();
+        withSearchTimeout(() -> {
+            repository.requireRemainingBudget(deadline);
+            return null;
+        });
 
         // DEBUG, not INFO: one line per request would be the hottest line in the service once
         // as-you-type search is in use. The query text can hold sensitive strings, so only
         // its shape is logged, at any level.
         log.debug(
-                "Search queryLength={} hasPrefix={} hits={} hasMore={} tookMs={}",
+                "Search queryLength={} hasPrefix={} titleOnly={} hits={} hasMore={} tookMs={}",
                 query.codePointCount(0, query.length()),
                 prefix != null,
+                filters.titleOnly(),
                 items.size(),
                 hasMore,
                 (System.nanoTime() - startedAt) / 1_000_000);
@@ -158,11 +161,12 @@ public class SearchService {
      * anchors it found are loaded in one lookup, and the visibility check behind those
      * names is one membership read plus one space-membership read.
      */
-    private Enrichment enrich(List<SearchRow> rows, UUID userId) {
+    private Enrichment enrich(List<SearchRow> rows, UUID userId, Runnable beforeStatement) {
         if (rows.isEmpty()) {
             return new Enrichment(Map.of(), Map.of());
         }
         List<UUID> documentIds = rows.stream().map(SearchRow::documentId).toList();
+        beforeStatement.run();
         List<BreadcrumbRow> chain = repository.findBreadcrumbs(documentIds, userId);
 
         Map<UUID, List<SearchBreadcrumbResponse>> breadcrumbs = new LinkedHashMap<>();
@@ -183,7 +187,7 @@ public class SearchService {
 
         Set<UUID> distinctSpaceIds =
                 spaceIds.values().stream().filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<UUID, String> spaceNames = visibleSpaceNames(userId, distinctSpaceIds);
+        Map<UUID, String> spaceNames = visibleSpaceNames(userId, distinctSpaceIds, beforeStatement);
         Map<UUID, SearchSpaceResponse> spaces = new HashMap<>();
         spaceIds.forEach((documentId, spaceId) -> {
             String name = spaceId == null ? null : spaceNames.get(spaceId);
@@ -200,12 +204,13 @@ public class SearchService {
      * page — so the anchor cannot be named without the same visibility check the space
      * list applies: the name is what would tell them the space exists.
      */
-    private Map<UUID, String> visibleSpaceNames(UUID userId, Set<UUID> spaceIds) {
+    private Map<UUID, String> visibleSpaceNames(UUID userId, Set<UUID> spaceIds, Runnable beforeStatement) {
         if (spaceIds.isEmpty()) {
             return Map.of();
         }
+        beforeStatement.run();
         List<Space> spaces = spaceRepository.findAllById(spaceIds);
-        Set<UUID> visible = spaceAccessService.visibleSpaceIds(userId, spaces);
+        Set<UUID> visible = spaceAccessService.visibleSpaceIds(userId, spaces, beforeStatement);
         if (visible.isEmpty()) {
             return Map.of();
         }
