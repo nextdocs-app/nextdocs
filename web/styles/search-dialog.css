@@ -69,6 +69,57 @@ dialog.nd-search-dialog::backdrop {
   color: #ffffff;
 }
 
+/* Location filter popover rendered inside the modal <dialog>. Popover promotion
+   keeps it in the top layer so `dialog { overflow: hidden }` never clips it.
+   Its card surface, border, radius and shadow match the share suggestions
+   menu so every picker in the app shares one menu language. */
+.nd-search-location-popover {
+  width: min(20rem, calc(100vw - 1rem));
+  max-height: min(24rem, calc(100dvh - 6rem));
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transform-origin: top left;
+}
+
+.nd-search-location-popover:is(:popover-open, .\:popover-open),
+.nd-search-location-popover-fallback {
+  display: flex;
+  flex-direction: column;
+}
+
+@supports (position-area: block-end) {
+  .nd-search-location-popover {
+    inset: auto;
+    margin: 0;
+    margin-block-start: 0.375rem;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nd-search-location-popover:is(:popover-open, .\:popover-open),
+  .nd-search-location-popover-fallback,
+  .nd-search-more-popover:is(:popover-open, .\:popover-open),
+  .nd-search-more-popover-fallback {
+    animation: nd-search-popover-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+@keyframes nd-search-popover-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
 @keyframes nd-search-dialog-in {
   from {
     opacity: 0;
