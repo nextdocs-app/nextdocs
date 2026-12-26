@@ -21,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -512,6 +513,12 @@ class DocumentSearchPostgresTest {
 
         repository.writeCursor(null);
         assertThat(repository.readCursor()).isNull();
+    }
+
+    @Test
+    void applyRemainingBudgetRejectsExpiredDeadline() {
+        long expired = System.nanoTime() - 1;
+        assertThatThrownBy(() -> repository.applyRemainingBudget(expired)).isInstanceOf(QueryTimeoutException.class);
     }
 
     private String storedContent(UUID documentId) {

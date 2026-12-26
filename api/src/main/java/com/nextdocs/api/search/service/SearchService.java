@@ -17,6 +17,7 @@ import com.nextdocs.api.space.entity.Space;
 import com.nextdocs.api.space.repository.SpaceRepository;
 import com.nextdocs.api.space.service.SpaceAccessService;
 import com.nextdocs.api.workspace.service.WorkspaceAccessService;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -73,17 +74,28 @@ public class SearchService {
         String prefix = SearchQueries.prefixQuery(query);
 
         long startedAt = System.nanoTime();
-        repository.applyStatementTimeout();
+        long deadline = startedAt
+                + Duration.ofMillis(Math.max(1, properties.getStatementTimeoutMs()))
+                        .toNanos();
+        withSearchTimeout(() -> {
+            repository.applyRemainingBudget(deadline);
+            return null;
+        });
         // One extra row answers hasMore without a COUNT over every match.
-        List<SearchRow> rows =
-                withSearchTimeout(() -> repository.search(workspaceId, userId, query, prefix, pageSize + 1, start));
+        List<SearchRow> rows = withSearchTimeout(
+                () -> repository.search(workspaceId, userId, query, prefix, pageSize + 1, start, deadline));
         boolean pageFilled = rows.size() > pageSize;
         List<SearchRow> page = pageFilled ? rows.subList(0, pageSize) : rows;
         // A next page past the offset ceiling cannot be requested, so advertising it would
         // offer a control whose only possible answer is a validation error.
         boolean hasMore = pageFilled && start + pageSize <= MAX_OFFSET;
 
-        Enrichment enrichment = withSearchTimeout(() -> enrich(page, userId));
+        Enrichment enrichment = withSearchTimeout(() -> {
+            if (!page.isEmpty()) {
+                repository.applyRemainingBudget(deadline);
+            }
+            return enrich(page, userId);
+        });
         List<SearchHitResponse> items =
                 page.stream().map(row -> toHit(row, enrichment)).toList();
 
