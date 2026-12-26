@@ -16,7 +16,9 @@ import { useNetworkStatus } from '../../../hooks/useNetworkStatus.hook';
 import { ApiError } from '../../../services/api-client';
 import { documentService } from '../../../services/document.service';
 import { searchService } from '../../../services/search.service';
+import { spaceApiService } from '../../../services/space.service';
 import authReducer from '../../../stores/auth/auth.slice';
+import documentReducer from '../../../stores/document/document.slice';
 import documentListReducer from '../../../stores/documentList/documentList.slice';
 import sharedTreeReducer from '../../../stores/sharedTree/sharedTree.slice';
 import sidebarReducer from '../../../stores/sidebar/sidebar.slice';
@@ -27,6 +29,7 @@ import type {
   LocalDocumentEntry,
   SharedDocumentEntry,
 } from '../../../stores/documentList/documentList.types';
+import type { Space } from '../../../types/space.types';
 
 jest.mock('next/navigation', () => ({
   useRouter: jest.fn(),
@@ -40,8 +43,14 @@ jest.mock('../../../hooks/useNetworkStatus.hook', () => ({
 jest.mock('../../../services/search.service', () => ({
   MAX_SEARCH_QUERY_LENGTH: 200,
   DEFAULT_SEARCH_LIMIT: 20,
+  MAX_SEARCH_SCOPE_FILTERS: 20,
   searchService: {
     search: jest.fn(),
+  },
+}));
+jest.mock('../../../services/space.service', () => ({
+  spaceApiService: {
+    list: jest.fn(),
   },
 }));
 
@@ -71,13 +80,16 @@ function createTestStore(
     },
   ],
   preloadedSharedDocuments: SharedDocumentEntry[] = [],
-  preloadedLocalAllDocs: LocalDocumentEntry[] = []
+  preloadedLocalAllDocs: LocalDocumentEntry[] = [],
+  currentDocument?: { id: string; title: string; deletedAt?: string }
 ) {
   const docListInit = documentListReducer(undefined, { type: '@@init' });
+  const docInit = documentReducer(undefined, { type: '@@init' });
   const uiInit = uiReducer(undefined, { type: '@@init' });
   return configureStore({
     reducer: {
       auth: authReducer,
+      document: documentReducer,
       documentList: documentListReducer,
       sidebar: sidebarReducer,
       sidebarTree: sidebarTreeReducer,
@@ -90,6 +102,18 @@ function createTestStore(
         ...uiInit,
         isSearchDialogOpen: true,
       },
+      document: currentDocument
+        ? {
+            ...docInit,
+            currentDocumentId: currentDocument.id,
+            meta: {
+              title: currentDocument.title,
+              createdAt: '2026-10-01T10:00:00Z',
+              updatedAt: '2026-10-10T10:00:00Z',
+              deletedAt: currentDocument.deletedAt,
+            },
+          }
+        : docInit,
       documentList: {
         ...docListInit,
         documents: preloadedDocuments,
@@ -121,6 +145,7 @@ describe('SearchDialog', () => {
       accessToken: 'token-1',
     });
     (useNetworkStatus as jest.Mock).mockReturnValue({ isOnline: true });
+    (spaceApiService.list as jest.Mock).mockResolvedValue([]);
     jest.spyOn(documentService, 'getDocumentBreadcrumbs').mockResolvedValue([]);
 
     HTMLDialogElement.prototype.showModal = jest.fn(function (this: HTMLDialogElement) {
@@ -558,5 +583,985 @@ describe('SearchDialog', () => {
 
     expect(screen.queryByText('Stale result')).not.toBeInTheDocument();
     expect(screen.getByText('Newer result')).toBeInTheDocument();
+  });
+
+  it('toggles Title only filter and sends titleOnly to searchService', async () => {
+    const user = userEvent.setup();
+    (searchService.search as jest.Mock).mockResolvedValue({
+      query: 'roadmap',
+      hasMore: false,
+      nextOffset: 0,
+      items: [],
+    });
+
+    renderDialog();
+    const input = screen.getByRole('combobox', { name: /Search documents and content/i });
+    const titleToggle = screen.getByRole('button', { name: /Title only/i });
+
+    expect(titleToggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(titleToggle);
+    expect(titleToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(input).toHaveAttribute('placeholder', 'Search document titles...');
+
+    await user.type(input, 'roadmap');
+
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenCalledWith('token-1', 'roadmap', {
+        limit: 20,
+        offset: 0,
+        titleOnly: true,
+        signal: expect.any(AbortSignal),
+      });
+    });
+
+    expect(await screen.findByText(/No results for “roadmap”/i)).toBeInTheDocument();
+    expect(screen.getByText(/broaden your filters/i)).toBeInTheDocument();
+
+    // Clearing from the empty state resets filters and restores focus to the input.
+    await user.click(screen.getByRole('button', { name: /Clear filters/i }));
+    expect(titleToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(input).toHaveFocus();
+  });
+
+  it('loads only readable spaces, supports multi-select location chips, and escapes picker without closing dialog', async () => {
+    const user = userEvent.setup();
+    const mockSpaces: Space[] = [
+      {
+        id: 'space-eng',
+        name: 'Engineering',
+        icon: null,
+        accessMode: 'CUSTOM',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: 'EDIT',
+        canAdminister: false,
+        memberCount: 5,
+        pageCount: 12,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'space-admin-only',
+        name: 'Executive Secrets',
+        icon: null,
+        accessMode: 'CUSTOM',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: null,
+        canAdminister: true,
+        memberCount: 2,
+        pageCount: 4,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    (spaceApiService.list as jest.Mock).mockResolvedValue(mockSpaces);
+    (searchService.search as jest.Mock).mockResolvedValue({
+      query: 'spec',
+      hasMore: false,
+      nextOffset: 1,
+      items: [
+        {
+          documentId: 'hit-1',
+          title: [{ text: 'API Spec', match: true }],
+          snippet: [],
+          breadcrumb: [],
+          space: { id: 'space-eng', name: 'Engineering' },
+          icon: null,
+          updatedAt: null,
+        },
+      ],
+    });
+
+    const store = createTestStore(undefined, [], [], {
+      id: 'recent-1',
+      title: 'Quarterly Planning',
+    });
+    renderDialog(store);
+
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    const locationInput = within(picker).getByRole('searchbox', {
+      name: /Filter spaces or pages/i,
+    });
+    expect(locationInput).toHaveFocus();
+    expect(await within(picker).findByRole('button', { name: 'Engineering' })).toBeInTheDocument();
+    // Workspace admin spaces without content membership must never be offered.
+    expect(
+      within(picker).queryByRole('button', { name: 'Executive Secrets' })
+    ).not.toBeInTheDocument();
+    expect(within(picker).getByText('Current')).toBeInTheDocument();
+
+    await user.click(within(picker).getByRole('button', { name: 'Engineering' }));
+    await user.click(within(picker).getByRole('button', { name: /Quarterly Planning/i }));
+
+    // The old picker footer is gone; selections live as pills on the Location control.
+    expect(within(picker).queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+    expect(within(picker).queryByText(/Includes sub-pages/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Engineering filter' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove Quarterly Planning filter' })
+    ).toBeInTheDocument();
+    expect(locationInput).toHaveAttribute('placeholder', 'Add more…');
+
+    // Pressing Escape inside the picker's search input must still close only the popover.
+    await user.type(locationInput, 'eng');
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: /Filter by space or page/i })
+    ).not.toBeInTheDocument();
+    expect(store.getState().ui.isSearchDialogOpen).toBe(true);
+
+    const input = screen.getByRole('combobox', { name: /Search documents and content/i });
+    await user.type(input, 'spec');
+
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenCalledWith('token-1', 'spec', {
+        limit: 20,
+        offset: 0,
+        spaceIds: ['space-eng'],
+        pageIds: ['recent-1'],
+        signal: expect.any(AbortSignal),
+      });
+    });
+
+    // Remove one pill from the Location control and verify focus returns to its trigger.
+    const locationTrigger = screen.getByRole('button', { name: /^Location:/ });
+    await user.click(screen.getByRole('button', { name: 'Remove Engineering filter' }));
+    expect(locationTrigger).toHaveFocus();
+    expect(
+      screen.queryByRole('button', { name: 'Remove Engineering filter' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove Quarterly Planning filter' })
+    ).toBeInTheDocument();
+  });
+
+  it('uses remote title-only lookup when filtering pages inside the location picker', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([]);
+    (searchService.search as jest.Mock).mockResolvedValue({
+      query: 'deep',
+      hasMore: false,
+      nextOffset: 1,
+      items: [
+        {
+          documentId: 'deep-doc',
+          title: [{ text: 'Deep Nested Page', match: true }],
+          snippet: [],
+          breadcrumb: [{ id: 'parent-1', title: 'Handbook' }],
+          space: { id: 'space-1', name: 'Product' },
+          icon: null,
+          updatedAt: null,
+        },
+      ],
+    });
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    const locationInput = within(picker).getByRole('searchbox', {
+      name: /Filter spaces or pages/i,
+    });
+    await user.type(locationInput, 'deep');
+
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenCalledWith('token-1', 'deep', {
+        titleOnly: true,
+        limit: 10,
+        signal: expect.any(AbortSignal),
+      });
+    });
+
+    const pageOption = await within(picker).findByRole('button', { name: /Deep Nested Page/i });
+    expect(within(pageOption).getByText('Product / Handbook')).toBeInTheDocument();
+    await user.click(pageOption);
+    expect(
+      screen.getByRole('button', { name: 'Remove Deep Nested Page filter' })
+    ).toBeInTheDocument();
+    expect(locationInput).toHaveAttribute('placeholder', 'Add more…');
+  });
+
+  it('omits the Current page badge when the active page is not identity-known', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([]);
+    const store = createTestStore(undefined, [], [], {
+      id: 'link-only-doc',
+      title: 'Shared via link',
+    });
+
+    renderDialog(store);
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    expect(within(picker).queryByText('Shared via link')).not.toBeInTheDocument();
+    expect(within(picker).queryByText('Current')).not.toBeInTheDocument();
+  });
+
+  it('enforces the 20-location cap across spaces and pages combined', async () => {
+    const user = userEvent.setup();
+    const manySpaces: Space[] = Array.from({ length: 21 }, (_, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${index + 1}`,
+      icon: null,
+      accessMode: 'PUBLIC',
+      everyoneAccessLevel: 'VIEW',
+      myAccessLevel: 'VIEW',
+      canAdminister: false,
+      memberCount: 1,
+      pageCount: 1,
+      archivedAt: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+    (spaceApiService.list as jest.Mock).mockResolvedValue(manySpaces);
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    for (let index = 1; index <= 20; index += 1) {
+      await user.click(await within(picker).findByRole('button', { name: `Space ${index}` }));
+    }
+
+    expect(within(picker).getByText('Limit reached (20 / 20)')).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: 'Space 21' })).toBeDisabled();
+    expect(within(picker).getByRole('button', { name: 'Space 1' })).toBeEnabled();
+  });
+
+  it('reveals overflow location pills in a hover popover below the +N badge', async () => {
+    const user = userEvent.setup();
+    const mockSpaces: Space[] = ['One', 'Two', 'Three'].map((name, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${name}`,
+      icon: null,
+      accessMode: 'PUBLIC',
+      everyoneAccessLevel: 'VIEW',
+      myAccessLevel: 'VIEW',
+      canAdminister: false,
+      memberCount: 1,
+      pageCount: 1,
+      archivedAt: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+    (spaceApiService.list as jest.Mock).mockResolvedValue(mockSpaces);
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    for (const name of ['Space One', 'Space Two', 'Space Three']) {
+      await user.click(await within(picker).findByRole('button', { name }));
+    }
+    await user.keyboard('{Escape}');
+
+    const overflowBadge = screen.getByRole('button', {
+      name: 'Show 1 more selected location',
+    });
+    expect(overflowBadge).toHaveTextContent('+1');
+    expect(
+      screen.queryByRole('button', { name: 'Remove Space Three filter' })
+    ).not.toBeInTheDocument();
+
+    await user.hover(overflowBadge);
+
+    const morePopover = await screen.findByRole('dialog', {
+      name: 'More selected locations',
+    });
+    expect(morePopover).toHaveClass('pointer-events-auto');
+    expect(within(morePopover).getByText('Space Three')).toBeInTheDocument();
+    expect(
+      within(morePopover).getByRole('button', { name: 'Remove Space Three filter' })
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(morePopover).getByRole('button', { name: 'Remove Space Three filter' })
+    );
+    expect(
+      screen.queryByRole('dialog', { name: 'More selected locations' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Show 1 more selected location' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /^Location: Space One, Space Two$/ })
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the overflow popover pinned after clicking +N until clicking outside or toggling +N', async () => {
+    const user = userEvent.setup();
+    const mockSpaces: Space[] = ['One', 'Two', 'Three'].map((name, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${name}`,
+      icon: null,
+      accessMode: 'PUBLIC',
+      everyoneAccessLevel: 'VIEW',
+      myAccessLevel: 'VIEW',
+      canAdminister: false,
+      memberCount: 1,
+      pageCount: 1,
+      archivedAt: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+    (spaceApiService.list as jest.Mock).mockResolvedValue(mockSpaces);
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    for (const name of ['Space One', 'Space Two', 'Space Three']) {
+      await user.click(await within(picker).findByRole('button', { name }));
+    }
+    await user.keyboard('{Escape}');
+
+    const overflowBadge = screen.getByRole('button', {
+      name: 'Show 1 more selected location',
+    });
+
+    // Hover opens unpinned: moving into the popover keeps it open, leaving both closes it.
+    await user.hover(overflowBadge);
+    const hoveredPopover = await screen.findByRole('dialog', {
+      name: 'More selected locations',
+    });
+    await user.unhover(overflowBadge);
+    await user.hover(hoveredPopover);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(screen.getByRole('dialog', { name: 'More selected locations' })).toBeInTheDocument();
+
+    await user.unhover(hoveredPopover);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'More selected locations' })
+      ).not.toBeInTheDocument()
+    );
+
+    // Hovering then clicking +N pins it open even after moving away and blurring.
+    await user.hover(overflowBadge);
+    await screen.findByRole('dialog', { name: 'More selected locations' });
+    await user.click(overflowBadge);
+    await user.unhover(overflowBadge);
+    fireEvent.blur(overflowBadge);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(screen.getByRole('dialog', { name: 'More selected locations' })).toBeInTheDocument();
+
+    // Pressing Escape dismisses the pinned popover without closing the search dialog.
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: 'More selected locations' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Search documents' })).toBeInTheDocument();
+
+    // Moving focus between badge and unpinned popover keeps it open; blurring outside closes it.
+    await user.hover(overflowBadge);
+    const refocusPopover = await screen.findByRole('dialog', {
+      name: 'More selected locations',
+    });
+    const removeThree = within(refocusPopover).getByRole('button', {
+      name: 'Remove Space Three filter',
+    });
+    fireEvent.blur(overflowBadge, { relatedTarget: removeThree });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(screen.getByRole('dialog', { name: 'More selected locations' })).toBeInTheDocument();
+    fireEvent.blur(refocusPopover, { relatedTarget: screen.getByRole('combobox') });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'More selected locations' })
+      ).not.toBeInTheDocument()
+    );
+
+    // Clicking outside closes a pinned popover.
+    await user.click(overflowBadge);
+    expect(
+      await screen.findByRole('dialog', { name: 'More selected locations' })
+    ).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('combobox'));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'More selected locations' })
+      ).not.toBeInTheDocument()
+    );
+
+    // Clicking +N pins it again, and clicking +N a second time toggles it closed.
+    await user.click(overflowBadge);
+    expect(
+      await screen.findByRole('dialog', { name: 'More selected locations' })
+    ).toBeInTheDocument();
+    await user.click(overflowBadge);
+    expect(
+      screen.queryByRole('dialog', { name: 'More selected locations' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows Filter target unavailable with Clear filters when a scoped search returns 404', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([
+      {
+        id: 'space-stale',
+        name: 'Stale Space',
+        icon: null,
+        accessMode: 'CUSTOM',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: 'VIEW',
+        canAdminister: false,
+        memberCount: 1,
+        pageCount: 1,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    (searchService.search as jest.Mock).mockRejectedValueOnce(new ApiError('Not Found', 404));
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    await user.click(await within(picker).findByRole('button', { name: 'Stale Space' }));
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: /Filter by space or page/i })
+    ).not.toBeInTheDocument();
+
+    const input = screen.getByRole('combobox', { name: /Search documents and content/i });
+    await user.type(input, 'notes');
+
+    expect(await screen.findByText('Filter target unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/Full-text search is unavailable/i)).not.toBeInTheDocument();
+
+    (searchService.search as jest.Mock).mockResolvedValueOnce({
+      query: 'notes',
+      hasMore: false,
+      nextOffset: 0,
+      items: [],
+    });
+    await user.click(screen.getByRole('button', { name: /Clear filters/i }));
+
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenLastCalledWith('token-1', 'notes', {
+        limit: 20,
+        offset: 0,
+        signal: expect.any(AbortSignal),
+      });
+    });
+  });
+
+  it('hides the filter bar for guest users', () => {
+    (useAuth as jest.Mock).mockReturnValue({
+      user: null,
+      isAuthenticated: false,
+      accessToken: null,
+    });
+
+    renderDialog();
+    expect(screen.queryByRole('group', { name: /Search filters/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Title only/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Location/ })).not.toBeInTheDocument();
+  });
+
+  it('offers Retry when loading spaces fails inside the location picker', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock)
+      .mockRejectedValueOnce(new ApiError('Server Error', 500))
+      .mockResolvedValueOnce([
+        {
+          id: 'space-recovered',
+          name: 'Product',
+          icon: null,
+          accessMode: 'PUBLIC',
+          everyoneAccessLevel: 'VIEW',
+          myAccessLevel: 'VIEW',
+          canAdminister: false,
+          memberCount: 2,
+          pageCount: 3,
+          archivedAt: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ]);
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    expect(await within(picker).findByText('Could not load spaces.')).toBeInTheDocument();
+    await user.click(within(picker).getByRole('button', { name: 'Retry' }));
+    expect(await within(picker).findByRole('button', { name: 'Product' })).toBeInTheDocument();
+  });
+
+  it('omits the Current page badge when the active page is trashed before list refresh', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([]);
+    const store = createTestStore(undefined, [], [], {
+      id: 'recent-1',
+      title: 'Quarterly Planning',
+      deletedAt: '2026-10-12T00:00:00Z',
+    });
+
+    renderDialog(store);
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    expect(within(picker).queryByRole('group', { name: 'Current page' })).not.toBeInTheDocument();
+    expect(within(picker).queryByText('Current')).not.toBeInTheDocument();
+  });
+
+  it('enforces the 20-location cap across mixed spaces and pages', async () => {
+    const user = userEvent.setup();
+    const nineteenSpaces: Space[] = Array.from({ length: 19 }, (_, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${index + 1}`,
+      icon: null,
+      accessMode: 'PUBLIC',
+      everyoneAccessLevel: 'VIEW',
+      myAccessLevel: 'VIEW',
+      canAdminister: false,
+      memberCount: 1,
+      pageCount: 1,
+      archivedAt: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+    (spaceApiService.list as jest.Mock).mockResolvedValue(nineteenSpaces);
+    const store = createTestStore(
+      [
+        {
+          id: 'page-1',
+          parentId: null,
+          accessLevel: 'OWNER',
+          meta: {
+            title: 'Page One',
+            createdAt: '2026-10-01T10:00:00Z',
+            updatedAt: '2026-10-10T10:00:00Z',
+          },
+        },
+        {
+          id: 'page-2',
+          parentId: null,
+          accessLevel: 'OWNER',
+          meta: {
+            title: 'Page Two',
+            createdAt: '2026-10-01T10:00:00Z',
+            updatedAt: '2026-10-09T10:00:00Z',
+          },
+        },
+      ],
+      [],
+      [],
+      { id: 'page-1', title: 'Page One' }
+    );
+
+    renderDialog(store);
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    for (let index = 1; index <= 19; index += 1) {
+      await user.click(await within(picker).findByRole('button', { name: `Space ${index}` }));
+    }
+    await user.click(within(picker).getByRole('button', { name: /Page One/i }));
+
+    expect(within(picker).getByText('Limit reached (20 / 20)')).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: /Page Two/i })).toBeDisabled();
+    expect(within(picker).getByRole('button', { name: /Page One/i })).toBeEnabled();
+  });
+
+  it('omits the Pages heading when a filter query matches spaces but zero pages', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([
+      {
+        id: 'space-eng',
+        name: 'Engineering',
+        icon: null,
+        accessMode: 'PUBLIC',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: 'EDIT',
+        canAdminister: false,
+        memberCount: 5,
+        pageCount: 12,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    (searchService.search as jest.Mock).mockResolvedValue({
+      query: 'eng',
+      hasMore: false,
+      nextOffset: 0,
+      items: [],
+    });
+
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    await user.type(
+      within(picker).getByRole('searchbox', { name: /Filter spaces or pages/i }),
+      'eng'
+    );
+
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenCalledWith('token-1', 'eng', {
+        titleOnly: true,
+        limit: 10,
+        signal: expect.any(AbortSignal),
+      });
+    });
+
+    expect(within(picker).getByRole('button', { name: 'Engineering' })).toBeInTheDocument();
+    expect(within(picker).queryByRole('heading', { name: 'Pages' })).not.toBeInTheDocument();
+  });
+
+  it('keeps loaded spaces visible when a refresh fails after a token change', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock)
+      .mockResolvedValueOnce([
+        {
+          id: 'space-eng',
+          name: 'Engineering',
+          icon: null,
+          accessMode: 'PUBLIC',
+          everyoneAccessLevel: 'VIEW',
+          myAccessLevel: 'EDIT',
+          canAdminister: false,
+          memberCount: 5,
+          pageCount: 12,
+          archivedAt: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ])
+      .mockRejectedValueOnce(new ApiError('Server Error', 500));
+
+    const store = createTestStore();
+    const { rerender } = renderDialog(store);
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const picker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    expect(await within(picker).findByRole('button', { name: 'Engineering' })).toBeInTheDocument();
+
+    (useAuth as jest.Mock).mockReturnValue({
+      user: { id: 'user-1', email: 'alice@nextdocs.test', displayName: 'Alice' },
+      isAuthenticated: true,
+      accessToken: 'token-2',
+    });
+    rerender(
+      <Provider store={store}>
+        <SearchDialog />
+      </Provider>
+    );
+
+    expect(await within(picker).findByText('Could not refresh spaces.')).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: 'Engineering' })).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('keeps the dialog open when clicking outside with either popover open and keeps overflow open until the last item is removed', async () => {
+    const user = userEvent.setup();
+    const mockSpaces: Space[] = ['One', 'Two', 'Three', 'Four'].map((name, index) => ({
+      id: `space-${index + 1}`,
+      name: `Space ${name}`,
+      icon: null,
+      accessMode: 'PUBLIC',
+      everyoneAccessLevel: 'VIEW',
+      myAccessLevel: 'VIEW',
+      canAdminister: false,
+      memberCount: 1,
+      pageCount: 1,
+      archivedAt: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+    (spaceApiService.list as jest.Mock).mockResolvedValue(mockSpaces);
+
+    const store = createTestStore();
+    renderDialog(store);
+    const dialog = screen.getByRole('dialog', { name: 'Search documents' });
+    jest.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 500,
+      bottom: 400,
+      width: 500,
+      height: 400,
+      toJSON: () => ({}),
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    // Outside click while location popover is open dismisses only the popover.
+    fireEvent.pointerDown(dialog, { clientX: 600, clientY: 10 });
+    fireEvent.pointerUp(dialog, { clientX: 600, clientY: 10 });
+    expect(store.getState().ui.isSearchDialogOpen).toBe(true);
+    expect(
+      screen.queryByRole('dialog', { name: /Filter by space or page/i })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const reopened = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    for (const name of ['Space One', 'Space Two', 'Space Three', 'Space Four']) {
+      await user.click(await within(reopened).findByRole('button', { name }));
+    }
+    await user.keyboard('{Escape}');
+
+    const overflowBadge = screen.getByRole('button', {
+      name: 'Show 2 more selected locations',
+    });
+    await user.hover(overflowBadge);
+    const morePopover = await screen.findByRole('dialog', {
+      name: 'More selected locations',
+    });
+    expect(morePopover).toHaveAttribute('data-search-popover');
+
+    // Clicking inside the overflow popover even when its coordinates lie outside the
+    // dialog rect must keep the dialog open.
+    const removeFour = within(morePopover).getByRole('button', {
+      name: 'Remove Space Four filter',
+    });
+    fireEvent.pointerDown(removeFour, { clientX: 700, clientY: 450 });
+    fireEvent.pointerUp(removeFour, { clientX: 700, clientY: 450 });
+    expect(store.getState().ui.isSearchDialogOpen).toBe(true);
+
+    // Outside click while overflow popover is open leaves the dialog open too.
+    fireEvent.pointerDown(dialog, { clientX: 600, clientY: 10 });
+    fireEvent.pointerUp(dialog, { clientX: 600, clientY: 10 });
+    expect(store.getState().ui.isSearchDialogOpen).toBe(true);
+
+    // Reopen overflow and remove one of two items: popover stays open for the second removal.
+    await user.click(overflowBadge);
+    const activeMore = await screen.findByRole('dialog', {
+      name: 'More selected locations',
+    });
+    await user.click(within(activeMore).getByRole('button', { name: 'Remove Space Four filter' }));
+    expect(screen.getByRole('dialog', { name: 'More selected locations' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show 1 more selected location' })).toBeVisible();
+
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'More selected locations' })).getByRole('button', {
+        name: 'Remove Space Three filter',
+      })
+    );
+    expect(
+      screen.queryByRole('dialog', { name: 'More selected locations' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Location: Space One, Space Two$/ })).toHaveFocus();
+  });
+
+  it('syncs open state with native popover toggle events when showPopover is available', async () => {
+    const origShow = (HTMLElement.prototype as { showPopover?: () => void }).showPopover;
+    const origHide = (HTMLElement.prototype as { hidePopover?: () => void }).hidePopover;
+    const openSet = new WeakSet<Element>();
+    const origMatches = HTMLElement.prototype.matches;
+
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+      configurable: true,
+      value: jest.fn(function (this: HTMLElement) {
+        openSet.add(this);
+      }),
+    });
+    Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
+      configurable: true,
+      value: jest.fn(function (this: HTMLElement) {
+        openSet.delete(this);
+      }),
+    });
+    const matchesSpy = jest.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (
+      this: HTMLElement,
+      selector: string
+    ) {
+      if (selector === ':popover-open') {
+        return openSet.has(this);
+      }
+      return origMatches.call(this, selector);
+    });
+
+    try {
+      const mockSpaces: Space[] = ['One', 'Two', 'Three'].map((name, index) => ({
+        id: `space-${index + 1}`,
+        name: `Space ${name}`,
+        icon: null,
+        accessMode: 'PUBLIC',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: 'VIEW',
+        canAdminister: false,
+        memberCount: 1,
+        pageCount: 1,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      }));
+      (spaceApiService.list as jest.Mock).mockResolvedValue(mockSpaces);
+      renderDialog();
+      const trigger = screen.getByRole('button', { name: /^Location/ });
+      const popover = document.getElementById(trigger.getAttribute('aria-controls') || '');
+      expect(popover).toHaveAttribute('popover', 'auto');
+
+      await act(async () => {
+        const event = new Event('toggle') as Event & { newState?: string };
+        event.newState = 'open';
+        popover?.dispatchEvent(event);
+      });
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+      // Pressing Escape on an open native popover calls hidePopover().
+      openSet.add(popover!);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(HTMLElement.prototype.hidePopover).toHaveBeenCalled();
+
+      await act(async () => {
+        const event = new Event('toggle') as Event & { newState?: string };
+        event.newState = 'closed';
+        popover?.dispatchEvent(event);
+      });
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+      // Native manual overflow popover promotes via showPopover() and hides via hidePopover().
+      const user = userEvent.setup();
+      await user.click(trigger);
+      await act(async () => {
+        const event = new Event('toggle') as Event & { newState?: string };
+        event.newState = 'open';
+        popover?.dispatchEvent(event);
+      });
+      for (const name of ['Space One', 'Space Two', 'Space Three']) {
+        await user.click(await within(popover!).findByRole('button', { name }));
+      }
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await act(async () => {
+        const event = new Event('toggle') as Event & { newState?: string };
+        event.newState = 'closed';
+        popover?.dispatchEvent(event);
+      });
+
+      const overflowBadge = screen.getByRole('button', {
+        name: 'Show 1 more selected location',
+      });
+      await user.click(overflowBadge);
+      const morePopover = await screen.findByRole('dialog', {
+        name: 'More selected locations',
+      });
+      expect(morePopover).toHaveAttribute('popover', 'manual');
+      expect(HTMLElement.prototype.showPopover).toHaveBeenCalled();
+      expect(openSet.has(morePopover)).toBe(true);
+
+      await user.click(overflowBadge);
+      expect(
+        screen.queryByRole('dialog', { name: 'More selected locations' })
+      ).not.toBeInTheDocument();
+    } finally {
+      matchesSpy.mockRestore();
+      if (origShow === undefined) {
+        delete (HTMLElement.prototype as { showPopover?: () => void }).showPopover;
+      } else {
+        Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+          configurable: true,
+          value: origShow,
+        });
+      }
+      if (origHide === undefined) {
+        delete (HTMLElement.prototype as { hidePopover?: () => void }).hidePopover;
+      } else {
+        Object.defineProperty(HTMLElement.prototype, 'hidePopover', {
+          configurable: true,
+          value: origHide,
+        });
+      }
+    }
+  });
+
+  it('falls back to cached pages on remote picker error, clears filter query, and handles scoped offline search', async () => {
+    const user = userEvent.setup();
+    (spaceApiService.list as jest.Mock).mockResolvedValue([
+      {
+        id: 'space-eng',
+        name: 'Engineering',
+        icon: null,
+        accessMode: 'PUBLIC',
+        everyoneAccessLevel: 'VIEW',
+        myAccessLevel: 'VIEW',
+        canAdminister: false,
+        memberCount: 1,
+        pageCount: 1,
+        archivedAt: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    (searchService.search as jest.Mock).mockRejectedValueOnce(new Error('boom'));
+
+    const store = createTestStore();
+    store.dispatch({
+      type: 'spaceTree/setStoredSpaces',
+      payload: [{ id: 'space-eng', name: 'Engineering', icon: null }],
+    });
+    store.dispatch({
+      type: 'spaceTree/fetchRoots/pending',
+      meta: { arg: { spaceId: 'space-eng' } },
+    });
+    store.dispatch({
+      type: 'spaceTree/fetchRoots/fulfilled',
+      payload: {
+        spaceId: 'space-eng',
+        nodes: [
+          {
+            id: 'eng-plan',
+            title: 'Engineering Plan',
+            parentId: null,
+            orderKey: 'a0',
+            hasChildren: false,
+            effectiveAccessLevel: 'EDIT',
+            createdAt: '2026-10-01T10:00:00Z',
+            updatedAt: '2026-10-10T10:00:00Z',
+          },
+        ],
+      },
+    });
+    const { rerenderDialog } = renderDialog(store);
+
+    const trigger = screen.getByRole('button', { name: /^Location/ });
+    await user.click(trigger);
+    await screen.findByRole('dialog', { name: /Filter by space or page/i });
+
+    // Second click on the fallback trigger closes the picker.
+    await user.click(trigger);
+    expect(
+      screen.queryByRole('dialog', { name: /Filter by space or page/i })
+    ).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    const reopened = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    const filterInput = within(reopened).getByLabelText('Filter spaces or pages');
+    await user.type(filterInput, 'Quarterly');
+
+    expect(await within(reopened).findByText('Cached')).toBeInTheDocument();
+    expect(within(reopened).getByRole('button', { name: 'Quarterly Planning' })).toBeVisible();
+
+    await user.click(within(reopened).getByRole('button', { name: 'Clear filter search' }));
+    expect(filterInput).toHaveValue('');
+
+    // Selecting a space and removing its inline pill clears the scope cleanly.
+    await user.click(await within(reopened).findByRole('button', { name: 'Engineering' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Remove Engineering filter' }));
+    expect(screen.getByRole('button', { name: /^Location$/ })).toBeInTheDocument();
+
+    // Offline + scoped search shows scoped cached copy and offline notice.
+    await user.click(screen.getByRole('button', { name: /^Location/ }));
+    const scopedPicker = await screen.findByRole('dialog', { name: /Filter by space or page/i });
+    await user.click(await within(scopedPicker).findByRole('button', { name: 'Engineering' }));
+    await user.keyboard('{Escape}');
+
+    (useNetworkStatus as jest.Mock).mockReturnValue({ isOnline: false });
+    rerenderDialog();
+    try {
+      await user.type(screen.getByRole('combobox'), 'Plan');
+
+      expect(
+        screen.getByText(/Offline — searching cached document titles in selected filters/i)
+      ).toBeInTheDocument();
+      expect(screen.getByText('Matching cached titles in selected filters')).toBeInTheDocument();
+    } finally {
+      (useNetworkStatus as jest.Mock).mockReturnValue({ isOnline: true });
+    }
   });
 });

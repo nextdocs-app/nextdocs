@@ -53,6 +53,17 @@ public final class SearchQueries {
     }
 
     /**
+     * The literal title-prefix pattern for the live-title branch. Simple typing and a
+     * single symbol/emoji query get one; websearch syntax does not, so quotes and
+     * negation keep their meaning. The tsquery path prefixes only the last word; this
+     * whole-query pattern exists so a page is findable before its projection row.
+     */
+    public static String titlePrefix(String query, String prefix) {
+        boolean singleLiteral = query.codePointCount(0, query.length()) == 1 && !"\"'-".contains(query);
+        return prefix != null || singleLiteral ? likePrefix(query) : null;
+    }
+
+    /**
      * A prefix pattern for the live-title branches, with LIKE wildcards escaped. The SQL
      * folds titles with {@code lower()}, and LIKE is case-sensitive, so the pattern must
      * be folded here too or every proper-noun query would miss. There is deliberately no

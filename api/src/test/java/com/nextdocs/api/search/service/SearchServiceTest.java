@@ -4,22 +4,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.nextdocs.api.common.exception.ApiException;
 import com.nextdocs.api.common.exception.ErrorCode;
 import com.nextdocs.api.search.config.SearchProperties;
+import com.nextdocs.api.search.dto.request.SearchFilters;
+import com.nextdocs.api.search.dto.request.SearchScope;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
 import com.nextdocs.api.search.dto.response.SearchTextSegmentResponse;
 import com.nextdocs.api.search.repository.DocumentSearchRepository;
 import com.nextdocs.api.search.repository.DocumentSearchRepository.BreadcrumbRow;
 import com.nextdocs.api.search.repository.DocumentSearchRepository.SearchRow;
+import com.nextdocs.api.search.service.SearchService.SearchQueryParams;
 import com.nextdocs.api.space.entity.Space;
 import com.nextdocs.api.space.repository.SpaceRepository;
 import com.nextdocs.api.space.service.SpaceAccessService;
@@ -34,6 +42,8 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -57,6 +67,9 @@ class SearchServiceTest {
     @Mock
     private SpaceRepository spaceRepository;
 
+    @Mock
+    private SearchScopeAuthorizer scopeAuthorizer;
+
     @InjectMocks
     private SearchService searchService;
 
@@ -73,6 +86,10 @@ class SearchServiceTest {
         lenient().when(properties.getStatementTimeoutMs()).thenReturn(3000);
     }
 
+    private static SearchQueryParams params(String query, Integer limit, Integer offset) {
+        return new SearchQueryParams(query, null, null, null, limit, offset);
+    }
+
     private void memberOfWorkspace() {
         Workspace workspace = org.mockito.Mockito.mock(Workspace.class);
         lenient().when(workspace.getId()).thenReturn(workspaceId);
@@ -86,15 +103,40 @@ class SearchServiceTest {
     void masksTheEndpointWhenSearchIsDisabled() {
         when(properties.isEnabled()).thenReturn(false);
 
-        assertThatThrownBy(() -> searchService.search(userId, "auth", null, null))
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
-        verify(repository, never()).search(any(), any(), any(), any(), anyInt(), anyInt());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void masksDisabledEndpointBeforeFilterValidationOrAuthorization() {
+        when(properties.isEnabled()).thenReturn(false);
+        SearchQueryParams badFilters =
+                new SearchQueryParams("auth", true, List.of("not-a-uuid"), List.of("bad"), null, null);
+
+        assertThatThrownBy(() -> searchService.search(userId, badFilters))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void rejectsMalformedFilterUuidsBeforeWorkspaceLookup() {
+        SearchQueryParams badSpace = new SearchQueryParams("auth", true, List.of("bad-uuid"), null, null, null);
+        assertThatThrownBy(() -> searchService.search(userId, badSpace))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.VALIDATION_FAILED);
+
+        verify(workspaceAccessService, never()).requireMember(any());
+        verify(scopeAuthorizer, never()).authorize(any(), any(), any());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
     @Test
     void rejectsQueriesOutsideTheConfiguredBounds() {
-        assertThatThrownBy(() -> searchService.search(userId, "   ", null, null))
+        assertThatThrownBy(() -> searchService.search(userId, params("   ", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.VALIDATION_FAILED);
     }
@@ -102,12 +144,30 @@ class SearchServiceTest {
     @Test
     void searchesFromOneCharacter() {
         memberOfWorkspace();
-        when(repository.search(workspaceId, userId, "a", "a:*", 21, 0)).thenReturn(List.of());
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("a"),
+                        eq("a:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of());
 
-        SearchResponse response = searchService.search(userId, " a ", null, null);
+        SearchResponse response = searchService.search(userId, params(" a ", null, null));
 
         assertThat(response.query()).isEqualTo("a");
-        verify(repository).search(workspaceId, userId, "a", "a:*", 21, 0);
+        verify(repository)
+                .search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("a"),
+                        eq("a:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong());
     }
 
     @Test
@@ -116,10 +176,18 @@ class SearchServiceTest {
         SearchRow first = row("Doc one");
         SearchRow second = row("Doc two");
         SearchRow third = row("Doc three");
-        when(repository.search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(3), eq(0)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(3),
+                        eq(0),
+                        anyLong()))
                 .thenReturn(List.of(first, second, third));
 
-        SearchResponse response = searchService.search(userId, "  auth  ", 2, 0);
+        SearchResponse response = searchService.search(userId, params("  auth  ", 2, 0));
 
         assertThat(response.query()).isEqualTo("auth");
         assertThat(response.items()).hasSize(2);
@@ -130,12 +198,151 @@ class SearchServiceTest {
     @Test
     void clampsPaginationToTheConfiguredPageSize() {
         memberOfWorkspace();
-        when(repository.search(eq(workspaceId), eq(userId), anyString(), anyString(), anyInt(), anyInt()))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        anyString(),
+                        anyString(),
+                        any(SearchFilters.class),
+                        anyInt(),
+                        anyInt(),
+                        anyLong()))
                 .thenReturn(List.of());
 
-        searchService.search(userId, "auth", 500, 0);
+        searchService.search(userId, params("auth", 500, 0));
 
-        verify(repository).search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(51), eq(0));
+        verify(repository)
+                .search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(51),
+                        eq(0),
+                        anyLong());
+    }
+
+    @Test
+    void authorizesScopeBeforeSearchingAndMapsFilters() {
+        memberOfWorkspace();
+        UUID spaceId = UUID.randomUUID();
+        UUID pageId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams(
+                "auth", true, List.of(spaceId.toString(), spaceId.toString()), List.of(pageId.toString()), null, null);
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        any(SearchFilters.class),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of());
+
+        SearchResponse response = searchService.search(userId, params);
+
+        assertThat(response.query()).isEqualTo("auth");
+        assertThat(response.items()).isEmpty();
+        assertThat(response.hasMore()).isFalse();
+        assertThat(response.nextOffset()).isZero();
+
+        SearchFilters expected = new SearchFilters(true, new SearchScope.Locations(Set.of(spaceId), Set.of(pageId)));
+        InOrder order = inOrder(scopeAuthorizer, repository);
+        order.verify(repository).applyRemainingBudget(anyLong());
+        order.verify(scopeAuthorizer).authorize(userId, workspaceId, expected.scope());
+        order.verify(repository)
+                .search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(expected), eq(21), eq(0), anyLong());
+    }
+
+    @Test
+    void sharesOneDeadlineAcrossAuthSearchAndEnrich() {
+        memberOfWorkspace();
+        SearchRow hit = row("Doc");
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of(hit));
+        when(repository.findBreadcrumbs(List.of(hit.documentId()), userId)).thenReturn(List.of());
+
+        searchService.search(userId, params("auth", null, null));
+
+        ArgumentCaptor<Long> budgetDeadlines = ArgumentCaptor.forClass(Long.class);
+        ArgumentCaptor<Long> searchDeadline = ArgumentCaptor.forClass(Long.class);
+        verify(repository, times(2)).applyRemainingBudget(budgetDeadlines.capture());
+        verify(repository)
+                .search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        searchDeadline.capture());
+        assertThat(budgetDeadlines.getAllValues()).hasSize(2).containsOnly(searchDeadline.getValue());
+    }
+
+    @Test
+    void mapsExpiredBudgetBeforeEnrichToDegradedSearch() {
+        memberOfWorkspace();
+        SearchRow hit = row("Doc");
+        doNothing()
+                .doThrow(new QueryTimeoutException("budget exhausted"))
+                .when(repository)
+                .applyRemainingBudget(anyLong());
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
+                .thenReturn(List.of(hit));
+
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+        verify(repository, never()).findBreadcrumbs(any(), any());
+    }
+
+    @Test
+    void mapsScopeAuthorizationTimeoutToDegradedSearch() {
+        memberOfWorkspace();
+        SearchQueryParams queryParams =
+                new SearchQueryParams("auth", null, List.of(UUID.randomUUID().toString()), null, null, null);
+        doThrow(new QueryTimeoutException("statement timeout"))
+                .when(scopeAuthorizer)
+                .authorize(eq(userId), eq(workspaceId), any(SearchScope.class));
+
+        assertThatThrownBy(() -> searchService.search(userId, queryParams))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
+    }
+
+    @Test
+    void propagatesScopeAuthorizationNotFoundWithoutSearching() {
+        memberOfWorkspace();
+        UUID spaceId = UUID.randomUUID();
+        SearchQueryParams params = new SearchQueryParams("auth", null, List.of(spaceId.toString()), null, null, null);
+        doThrow(new ApiException(ErrorCode.NOT_FOUND))
+                .when(scopeAuthorizer)
+                .authorize(userId, workspaceId, new SearchScope.Locations(Set.of(spaceId), Set.of()));
+
+        assertThatThrownBy(() -> searchService.search(userId, params))
+                .isInstanceOf(ApiException.class)
+                .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.NOT_FOUND);
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
     @Test
@@ -153,7 +360,15 @@ class SearchServiceTest {
                 "🔐",
                 null,
                 OffsetDateTime.now());
-        when(repository.search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(21), eq(0)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
                 .thenReturn(List.of(hit));
         when(repository.findBreadcrumbs(List.of(documentId), userId))
                 .thenReturn(List.of(
@@ -164,7 +379,7 @@ class SearchServiceTest {
         when(spaceAccessService.visibleSpaceIds(userId, List.of(space))).thenReturn(Set.of(spaceId));
 
         SearchHitResponse result =
-                searchService.search(userId, "auth", null, null).items().get(0);
+                searchService.search(userId, params("auth", null, null)).items().get(0);
 
         assertThat(result.breadcrumb()).hasSize(1);
         assertThat(result.breadcrumb().get(0).title()).isEqualTo("Engineering");
@@ -183,7 +398,15 @@ class SearchServiceTest {
         UUID documentId = UUID.randomUUID();
         UUID spaceId = UUID.randomUUID();
         SearchRow hit = new SearchRow(documentId, "Shared page", null, null, null, null, null, OffsetDateTime.now());
-        when(repository.search(eq(workspaceId), eq(userId), eq("shared"), eq("shared:*"), eq(21), eq(0)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("shared"),
+                        eq("shared:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
                 .thenReturn(List.of(hit));
         when(repository.findBreadcrumbs(List.of(documentId), userId))
                 .thenReturn(List.of(new BreadcrumbRow(documentId, documentId, "Shared page", spaceId, 0)));
@@ -191,8 +414,10 @@ class SearchServiceTest {
         when(spaceRepository.findAllById(Set.of(spaceId))).thenReturn(List.of(space));
         when(spaceAccessService.visibleSpaceIds(userId, List.of(space))).thenReturn(Set.of());
 
-        SearchHitResponse result =
-                searchService.search(userId, "shared", null, null).items().get(0);
+        SearchHitResponse result = searchService
+                .search(userId, params("shared", null, null))
+                .items()
+                .get(0);
 
         assertThat(result.breadcrumb()).isEmpty();
         assertThat(result.space()).isNull();
@@ -203,12 +428,20 @@ class SearchServiceTest {
         memberOfWorkspace();
         SearchRow hit =
                 new SearchRow(UUID.randomUUID(), "Doc", null, null, "not-a-type", "x", null, OffsetDateTime.now());
-        when(repository.search(eq(workspaceId), eq(userId), anyString(), anyString(), anyInt(), anyInt()))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        anyString(),
+                        anyString(),
+                        any(SearchFilters.class),
+                        anyInt(),
+                        anyInt(),
+                        anyLong()))
                 .thenReturn(List.of(hit));
         when(repository.findBreadcrumbs(any(), eq(userId))).thenReturn(List.of());
 
         SearchHitResponse result =
-                searchService.search(userId, "doc", null, null).items().get(0);
+                searchService.search(userId, params("doc", null, null)).items().get(0);
 
         assertThat(result.icon()).isNull();
     }
@@ -216,12 +449,20 @@ class SearchServiceTest {
     @Test
     void doesNotAdvertiseANextPagePastTheOffsetCeiling() {
         memberOfWorkspace();
-        when(repository.search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(21), eq(1000)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(1000),
+                        anyLong()))
                 .thenReturn(rows(21));
 
         // The next offset (1020) could never be requested, so a paging control that offers
         // it would only be able to answer with a validation error.
-        SearchResponse response = searchService.search(userId, "auth", 20, 1000);
+        SearchResponse response = searchService.search(userId, params("auth", 20, 1000));
 
         assertThat(response.items()).hasSize(20);
         assertThat(response.hasMore()).isFalse();
@@ -231,19 +472,27 @@ class SearchServiceTest {
     void rejectsAnOffsetPastTheCeiling() {
         // Clamping would serve the same last page forever, so a paging client would never
         // see the result set end.
-        assertThatThrownBy(() -> searchService.search(userId, "auth", 20, 1001))
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", 20, 1001)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.VALIDATION_FAILED);
-        verify(repository, never()).search(any(), any(), any(), any(), anyInt(), anyInt());
+        verify(repository, never()).search(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyLong());
     }
 
     @Test
     void reportsAStatementTimeoutAsADegradedSearch() {
         memberOfWorkspace();
-        when(repository.search(eq(workspaceId), eq(userId), eq("auth"), eq("auth:*"), eq(21), eq(0)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("auth"),
+                        eq("auth:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
                 .thenThrow(new QueryTimeoutException("canceling statement due to statement timeout"));
 
-        assertThatThrownBy(() -> searchService.search(userId, "auth", null, null))
+        assertThatThrownBy(() -> searchService.search(userId, params("auth", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
     }
@@ -251,14 +500,22 @@ class SearchServiceTest {
     @Test
     void reportsATimeoutWhileResolvingBreadcrumbsAsADegradedSearch() {
         memberOfWorkspace();
-        when(repository.search(eq(workspaceId), eq(userId), eq("doc"), eq("doc:*"), eq(21), eq(0)))
+        when(repository.search(
+                        eq(workspaceId),
+                        eq(userId),
+                        eq("doc"),
+                        eq("doc:*"),
+                        eq(SearchFilters.DEFAULT),
+                        eq(21),
+                        eq(0),
+                        anyLong()))
                 .thenReturn(List.of(row("Doc")));
         // The statement timeout covers every statement in the transaction, so the recursive
         // breadcrumb walk has to answer exactly like the ranking query.
         when(repository.findBreadcrumbs(any(), eq(userId)))
                 .thenThrow(new QueryTimeoutException("canceling statement due to statement timeout"));
 
-        assertThatThrownBy(() -> searchService.search(userId, "doc", null, null))
+        assertThatThrownBy(() -> searchService.search(userId, params("doc", null, null)))
                 .isInstanceOf(ApiException.class)
                 .matches(e -> ((ApiException) e).getErrorCode() == ErrorCode.SEARCH_TIMEOUT);
     }

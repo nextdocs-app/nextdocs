@@ -10,11 +10,17 @@ import { useSearchResults } from '@/hooks/useSearchResults.hook';
 import { OFFLINE_DOCUMENT_SELECT_EVENT } from '@/lib/offline-navigation.util';
 import {
   buildLocalSearchHits,
+  EMPTY_SEARCH_FILTERS,
+  formatSearchPlaceholder,
   getRecentDocumentIds,
+  getScopeFilterCount,
+  hasActiveSearchFilters,
+  hasScopeFilters,
   recordRecentDocumentVisit,
+  segmentsToPlainText,
 } from '@/lib/search-helpers.util';
 import { documentService } from '@/services/document.service';
-import { MAX_SEARCH_QUERY_LENGTH } from '@/services/search.service';
+import { MAX_SEARCH_QUERY_LENGTH, MAX_SEARCH_SCOPE_FILTERS } from '@/services/search.service';
 import type {
   LocalDocumentEntry,
   SharedDocumentEntry,
@@ -23,8 +29,17 @@ import { useAppDispatch, useAppSelector } from '@/stores/hooks';
 import { setMobileNavOpen } from '@/stores/sidebar/sidebar.slice';
 import type { SpaceSummary, SpaceTree } from '@/stores/spaceTree/spaceTree.slice';
 import { closeSearchDialog } from '@/stores/ui/ui.slice';
-import type { SearchBreadcrumb, SearchHit, SearchSpace } from '@/types/search.types';
+import type {
+  SearchBreadcrumb,
+  SearchFilters,
+  SearchHit,
+  SearchPageFilter,
+  SearchSpace,
+  SearchSpaceFilter,
+} from '@/types/search.types';
 import type { SidebarTreeNode } from '@/types/tree.types';
+import { SearchFilterBar } from './SearchFilterBar';
+import type { SearchPageCandidate } from './SearchLocationPicker';
 import { SearchResultItem } from './SearchResultItem';
 
 /** Path for a local hit whose ancestors were never loaded into the trees. */
@@ -59,8 +74,11 @@ export function SearchDialog() {
   const sharedNodes = useAppSelector((state) => state.sharedTree?.nodes ?? EMPTY_NODES);
   const spaceTrees = useAppSelector((state) => state.spaceTree?.trees ?? EMPTY_SPACE_TREES);
   const spaces = useAppSelector((state) => state.spaceTree?.spaces ?? EMPTY_SPACES);
+  const currentDocumentId = useAppSelector((state) => state.document?.currentDocumentId ?? null);
+  const currentDocumentMeta = useAppSelector((state) => state.document?.meta ?? null);
 
   const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<SearchFilters>(EMPTY_SEARCH_FILTERS);
   const [activeIndex, setActiveIndex] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [resolvedPaths, setResolvedPaths] = useState<Record<string, ResolvedPath>>({});
@@ -77,6 +95,10 @@ export function SearchDialog() {
   const listboxId = `${baseId}-listbox`;
 
   const trimmedQuery = query.trim();
+  const hasScope = hasScopeFilters(filters);
+  const hasFilters = hasActiveSearchFilters(filters);
+  const filterSpaceIds = useMemo(() => filters.spaces.map((space) => space.id), [filters.spaces]);
+  const filterPageIds = useMemo(() => filters.pages.map((page) => page.id), [filters.pages]);
   const recentIds = useMemo(() => getRecentDocumentIds(user?.id ?? null), [user?.id]);
 
   const {
@@ -86,11 +108,12 @@ export function SearchDialog() {
     isLoadingMore,
     loadMoreError,
     errorMessage,
+    errorKind,
     fallbackNotice,
     mode,
     loadMore,
     retry,
-  } = useSearchResults({ query, accessToken, isAuthenticated, isOnline });
+  } = useSearchResults({ query, filters, accessToken, isAuthenticated, isOnline });
 
   const sharedDocumentIds = useMemo(
     () => new Set(sharedDocuments.map((doc) => doc.id)),
@@ -143,6 +166,8 @@ export function SearchDialog() {
       spaces,
       recentIds,
       query: trimmedQuery,
+      filterSpaceIds,
+      filterPageIds,
       limit: trimmedQuery ? 20 : 8,
     });
   }, [
@@ -156,6 +181,99 @@ export function SearchDialog() {
     spaces,
     recentIds,
     trimmedQuery,
+    filterSpaceIds,
+    filterPageIds,
+  ]);
+
+  // Only offer the active page as a quick filter when it is known via identity-backed
+  // collections: share-link-only pages fail closed with 404 in scoped search.
+  const currentPageCandidate = useMemo<SearchPageCandidate | null>(() => {
+    if (
+      !isAuthenticated ||
+      !currentDocumentId ||
+      !currentDocumentMeta ||
+      currentDocumentMeta.deletedAt
+    ) {
+      return null;
+    }
+    const trashedIds = new Set(trashedDocuments.map((doc) => doc.id));
+    if (trashedIds.has(currentDocumentId)) {
+      return null;
+    }
+    const isKnown =
+      documents.some((doc) => doc.id === currentDocumentId && !doc.meta.deletedAt) ||
+      sharedDocuments.some((doc) => doc.id === currentDocumentId && !doc.meta.deletedAt) ||
+      Boolean(sidebarNodes[currentDocumentId]) ||
+      Boolean(sharedNodes[currentDocumentId]) ||
+      Object.values(spaceTrees).some((tree) => Boolean(tree.nodes[currentDocumentId]));
+    if (!isKnown) {
+      return null;
+    }
+    return {
+      id: currentDocumentId,
+      title: currentDocumentMeta.title || 'Untitled',
+      icon: currentDocumentMeta.icon ?? null,
+    };
+  }, [
+    isAuthenticated,
+    currentDocumentId,
+    currentDocumentMeta,
+    trashedDocuments,
+    documents,
+    sharedDocuments,
+    sidebarNodes,
+    sharedNodes,
+    spaceTrees,
+  ]);
+
+  // Recent pages offered inside the location picker before the user types a filter query.
+  const pickerRecentPages = useMemo<SearchPageCandidate[]>(() => {
+    if (!isAuthenticated) {
+      return [];
+    }
+    const sourceHits =
+      !trimmedQuery && !hasScope
+        ? localHits
+        : buildLocalSearchHits({
+            documents: localSearchDocuments,
+            sharedDocuments,
+            trashedDocuments,
+            sidebarNodes,
+            sharedNodes,
+            spaceTrees,
+            spaces,
+            recentIds,
+            query: '',
+            limit: 8,
+          });
+    return sourceHits.map((hit) => {
+      const pathParts: string[] = [];
+      if (hit.space) {
+        pathParts.push(hit.space.name);
+      }
+      for (const crumb of hit.breadcrumb) {
+        pathParts.push(crumb.title || 'Untitled');
+      }
+      return {
+        id: hit.documentId,
+        title: segmentsToPlainText(hit.title) || 'Untitled',
+        icon: hit.icon,
+        pathLabel: pathParts.length > 0 ? pathParts.join(' / ') : undefined,
+      };
+    });
+  }, [
+    isAuthenticated,
+    trimmedQuery,
+    hasScope,
+    localHits,
+    localSearchDocuments,
+    sharedDocuments,
+    trashedDocuments,
+    sidebarNodes,
+    sharedNodes,
+    spaceTrees,
+    spaces,
+    recentIds,
   ]);
 
   const displayedHits = useMemo(() => {
@@ -255,7 +373,26 @@ export function SearchDialog() {
     dialog.addEventListener('close', handleNativeClose);
 
     if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const isInPopover = (target: EventTarget | null) =>
+        target instanceof Element && Boolean(target.closest('[data-search-popover]'));
+      const hasOpenPopover = () =>
+        Array.from(dialog.querySelectorAll('[data-search-popover]')).some((popover) => {
+          if (
+            popover.classList.contains('nd-search-location-popover-fallback') ||
+            popover.classList.contains('nd-search-more-popover-fallback')
+          ) {
+            return true;
+          }
+          try {
+            return popover.matches(':popover-open');
+          } catch {
+            return false;
+          }
+        });
       const isOutside = (event: PointerEvent) => {
+        if (isInPopover(event.target)) {
+          return false;
+        }
         const rect = dialog.getBoundingClientRect();
         return (
           event.clientX < rect.left ||
@@ -266,7 +403,8 @@ export function SearchDialog() {
       };
       let pressedOutside = false;
       const handlePointerDown = (event: PointerEvent) => {
-        pressedOutside = isOutside(event);
+        // When a nested popover is open, an outside click should dismiss only the popover.
+        pressedOutside = !hasOpenPopover() && isOutside(event);
       };
       const handlePointerUp = (event: PointerEvent) => {
         if (pressedOutside && isOutside(event)) {
@@ -354,6 +492,47 @@ export function SearchDialog() {
     setLiveAnnouncement('');
   }, []);
 
+  const handleToggleTitleOnly = useCallback(() => {
+    setFilters((current) => ({ ...current, titleOnly: !current.titleOnly }));
+    setActiveIndex(0);
+    setLiveAnnouncement('');
+  }, []);
+
+  const toggleScopeFilter = useCallback(
+    <K extends 'spaces' | 'pages'>(key: K, item: SearchFilters[K][number]) => {
+      setFilters((current) => {
+        const list = current[key] as Array<{ id: string }>;
+        if (list.some((existing) => existing.id === item.id)) {
+          return { ...current, [key]: list.filter((existing) => existing.id !== item.id) };
+        }
+        if (getScopeFilterCount(current) >= MAX_SEARCH_SCOPE_FILTERS) {
+          return current;
+        }
+        return { ...current, [key]: [...list, item] };
+      });
+      setActiveIndex(0);
+      setLiveAnnouncement('');
+    },
+    []
+  );
+
+  const handleToggleSpace = useCallback(
+    (space: SearchSpaceFilter) => toggleScopeFilter('spaces', space),
+    [toggleScopeFilter]
+  );
+
+  const handleTogglePage = useCallback(
+    (page: SearchPageFilter) => toggleScopeFilter('pages', page),
+    [toggleScopeFilter]
+  );
+
+  const handleClearAllFilters = useCallback(() => {
+    setFilters(EMPTY_SEARCH_FILTERS);
+    setActiveIndex(0);
+    setLiveAnnouncement('');
+    inputRef.current?.focus();
+  }, []);
+
   const handleSelectHit = useCallback(
     (hit: SearchHit, openInNewTab: boolean) => {
       recordRecentDocumentVisit(user?.id ?? null, hit.documentId);
@@ -426,16 +605,26 @@ export function SearchDialog() {
   const sectionHeading = useMemo(() => {
     switch (mode) {
       case 'recent':
-        return 'Recent documents';
-
+        return hasScope ? 'Recent in selected filters' : 'Recent documents';
       case 'offline':
-        return 'Matching titles on this device';
+        return hasScope
+          ? 'Matching cached titles in selected filters'
+          : 'Matching titles on this device';
       case 'guest':
         return 'Shared documents';
       case 'search':
-        return 'Best matches';
+        return filters.titleOnly ? 'Title matches' : 'Best matches';
     }
-  }, [mode]);
+  }, [mode, hasScope, filters.titleOnly]);
+
+  const inputPlaceholder = useMemo(() => formatSearchPlaceholder(filters), [filters]);
+  const scopeEmptyLabel = useMemo(() => {
+    const count = getScopeFilterCount(filters);
+    if (count === 1) {
+      return filters.spaces[0]?.name || filters.pages[0]?.title || 'selected location';
+    }
+    return `${count} selected locations`;
+  }, [filters]);
 
   const showSkeleton = isLoading && displayedHits.length === 0 && !errorMessage;
 
@@ -450,51 +639,70 @@ export function SearchDialog() {
         Search documents
       </h2>
 
-      {/* Search input header */}
-      <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
-        <span
-          aria-hidden="true"
-          className="flex h-6 w-6 flex-shrink-0 items-center justify-center text-muted-foreground"
+      {/* Search input and filters share one chrome block above the results list */}
+      <div className="flex-shrink-0 border-b border-border">
+        <div
+          className={`flex items-center gap-2.5 px-4 pt-3 ${isAuthenticated ? 'pb-1.5' : 'pb-3'}`}
         >
-          {isLoading ? (
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground/80" />
-          ) : (
-            <Search size={19} />
-          )}
-        </span>
+          <span
+            aria-hidden="true"
+            className="flex h-6 w-6 flex-shrink-0 items-center justify-center text-muted-foreground"
+          >
+            {isLoading ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground/80" />
+            ) : (
+              <Search size={19} />
+            )}
+          </span>
 
-        <label htmlFor={inputId} className="sr-only">
-          Search documents and content
-        </label>
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="search"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-haspopup="listbox"
-          aria-expanded={isListboxVisible}
-          aria-controls={isListboxVisible ? listboxId : undefined}
-          aria-activedescendant={activeOptionId}
-          value={query}
-          maxLength={MAX_SEARCH_QUERY_LENGTH}
-          autoFocus
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="Search documents and content..."
-          onChange={(event) => handleQueryChange(event.target.value)}
-          onKeyDown={handleInputKeyDown}
-          className="min-w-0 flex-1 appearance-none bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground/75 outline-none [&::-webkit-search-cancel-button]:hidden"
-        />
+          <label htmlFor={inputId} className="sr-only">
+            Search documents and content
+          </label>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-expanded={isListboxVisible}
+            aria-controls={isListboxVisible ? listboxId : undefined}
+            aria-activedescendant={activeOptionId}
+            value={query}
+            maxLength={MAX_SEARCH_QUERY_LENGTH}
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={inputPlaceholder}
+            onChange={(event) => handleQueryChange(event.target.value)}
+            onKeyDown={handleInputKeyDown}
+            className="min-w-0 flex-1 appearance-none bg-transparent text-[16px] text-foreground placeholder:text-muted-foreground/75 outline-none [&::-webkit-search-cancel-button]:hidden"
+          />
 
-        <button
-          type="button"
-          onClick={handleClose}
-          aria-label="Close search"
-          className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground transition-colors pointer-coarse:h-9 pointer-coarse:w-9 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <Close size={16} />
-        </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close search"
+            className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground transition-colors pointer-coarse:h-9 pointer-coarse:w-9 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Close size={16} />
+          </button>
+        </div>
+
+        {/* Filter bar (authenticated users only; guests cannot query /search or spaces) */}
+        {isAuthenticated && (
+          <SearchFilterBar
+            filters={filters}
+            accessToken={accessToken}
+            isOnline={isOnline}
+            currentPage={currentPageCandidate}
+            recentPages={pickerRecentPages}
+            onToggleTitleOnly={handleToggleTitleOnly}
+            onToggleSpace={handleToggleSpace}
+            onTogglePage={handleTogglePage}
+            onClearAll={handleClearAllFilters}
+          />
+        )}
       </div>
 
       {/* Scrollable results body */}
@@ -504,21 +712,46 @@ export function SearchDialog() {
       >
         {(fallbackNotice || (!isOnline && trimmedQuery)) && (
           <div className="mx-3.5 mb-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-[12px] text-muted-foreground">
-            {fallbackNotice ?? 'Offline — searching document titles cached on this device.'}
+            {fallbackNotice ??
+              (hasScope
+                ? 'Offline — searching cached document titles in selected filters; nested pages not loaded on this device may be omitted.'
+                : 'Offline — searching document titles cached on this device.')}
           </div>
         )}
 
         {errorMessage ? (
           <div className="mx-3.5 my-4 rounded-xl border border-border bg-muted/30 px-4 py-6 text-center">
-            <p className="text-[13.5px] font-medium text-foreground">Search failed</p>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">{errorMessage}</p>
-            <button
-              type="button"
-              onClick={retry}
-              className="mt-3 inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-[12.5px] font-medium text-foreground hover:bg-accent transition-colors cursor-pointer"
-            >
-              Try again
-            </button>
+            <p className="text-[13.5px] font-medium text-foreground">
+              {errorKind === 'scope-not-found' ? 'Filter target unavailable' : 'Search failed'}
+            </p>
+            <p className="mt-1 text-[13px] text-muted-foreground">{errorMessage}</p>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {hasFilters && errorKind === 'scope-not-found' && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex h-8 items-center rounded-sm border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Clear filters
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={retry}
+                className="inline-flex h-8 items-center rounded-sm border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                Try again
+              </button>
+              {hasFilters && errorKind !== 'scope-not-found' && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex h-8 items-center rounded-sm px-2.5 text-[13px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
           </div>
         ) : showSkeleton ? (
           <div className="space-y-1.5 px-2.5 py-2" aria-hidden="true">
@@ -538,13 +771,30 @@ export function SearchDialog() {
         ) : displayedHits.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-[14.5px] font-medium text-foreground">
-              {trimmedQuery ? `No results for “${trimmedQuery}”` : 'No recent documents'}
+              {trimmedQuery
+                ? `No results for “${trimmedQuery}”`
+                : hasScope
+                  ? `Search in ${scopeEmptyLabel}`
+                  : 'No recent documents'}
             </p>
             <p className="mt-1 text-[13px] text-muted-foreground">
               {trimmedQuery
-                ? 'Try different keywords, fewer words, or check your spelling.'
-                : 'Documents you open or create will appear here for quick access.'}
+                ? hasFilters
+                  ? 'Try different keywords or broaden your filters.'
+                  : 'Try different keywords, fewer words, or check your spelling.'
+                : hasScope
+                  ? 'Type a keyword to search matching pages and sub-pages.'
+                  : 'Documents you open or create will appear here for quick access.'}
             </p>
+            {hasFilters && (trimmedQuery || hasScope) && (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                className="mt-3 inline-flex h-8 items-center rounded-sm border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors duration-100 hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
           <div className={isLoading ? 'opacity-70 transition-opacity duration-150' : undefined}>
@@ -583,7 +833,7 @@ export function SearchDialog() {
                     type="button"
                     disabled={isLoadingMore}
                     onClick={() => void loadMore()}
-                    className="inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60 cursor-pointer"
+                    className="inline-flex h-8 w-full items-center justify-center rounded-sm px-3 text-[13px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-foreground disabled:opacity-60 cursor-pointer"
                   >
                     {isLoadingMore ? 'Loading more results…' : 'Load more results'}
                   </button>

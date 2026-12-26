@@ -17,6 +17,8 @@ const SEARCH_PATH = '/api/v1/search';
  */
 export const MAX_SEARCH_QUERY_LENGTH = 200;
 export const DEFAULT_SEARCH_LIMIT = 20;
+/** Mirrors the API's `SearchFilters.MAX_SCOPE_FILTERS` across spaces and pages combined. */
+export const MAX_SEARCH_SCOPE_FILTERS = 20;
 
 interface RawSearchResponse {
   query?: string;
@@ -88,14 +90,48 @@ function authHeaders(accessToken: string): Record<string, string> {
   return { Authorization: `Bearer ${accessToken}` };
 }
 
+function uniqueNonEmptyIds(ids: string[] | undefined): string[] {
+  if (!ids || ids.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of ids) {
+    const trimmed = raw.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
+export interface SearchRequestOptions {
+  limit?: number;
+  offset?: number;
+  titleOnly?: boolean;
+  spaceIds?: string[];
+  pageIds?: string[];
+  signal?: AbortSignal;
+}
+
 export const searchService = {
   /** Full-text search across document titles and body content (accepts >= 1 char). */
   async search(
     accessToken: string,
     query: string,
-    options: { limit?: number; offset?: number; signal?: AbortSignal } = {}
+    options: SearchRequestOptions = {}
   ): Promise<SearchResponse> {
     const params = new URLSearchParams({ q: query });
+    if (options.titleOnly) {
+      params.set('titleOnly', 'true');
+    }
+    for (const spaceId of uniqueNonEmptyIds(options.spaceIds)) {
+      params.append('spaceId', spaceId);
+    }
+    for (const pageId of uniqueNonEmptyIds(options.pageIds)) {
+      params.append('pageId', pageId);
+    }
     if (options.limit !== undefined) {
       params.set('limit', String(options.limit));
     }

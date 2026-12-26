@@ -143,4 +143,42 @@ describe('searchService', () => {
       },
     ]);
   });
+
+  it('serializes titleOnly and deduplicated spaceId/pageId filters while omitting defaults', async () => {
+    (apiRequest as jest.Mock).mockResolvedValue({
+      query: 'spec',
+      items: [],
+      hasMore: false,
+      nextOffset: 0,
+    });
+
+    await searchService.search('jwt-token', 'spec', {
+      titleOnly: true,
+      spaceIds: ['space-1', ' space-1 ', '', 'space-2'],
+      pageIds: ['page-1', 'page-2', 'page-1'],
+      limit: 10,
+      offset: 20,
+    });
+
+    expect(apiRequest).toHaveBeenCalledWith(
+      '/api/v1/search?q=spec&titleOnly=true&spaceId=space-1&spaceId=space-2&pageId=page-1&pageId=page-2&limit=10&offset=20',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer jwt-token' },
+        signal: undefined,
+      }
+    );
+
+    await searchService.search('jwt-token', 'spec', {
+      titleOnly: false,
+      spaceIds: [],
+      pageIds: ['   '],
+    });
+
+    expect(apiRequest).toHaveBeenLastCalledWith('/api/v1/search?q=spec', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer jwt-token' },
+      signal: undefined,
+    });
+  });
 });

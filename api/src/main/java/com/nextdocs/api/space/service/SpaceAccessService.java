@@ -15,6 +15,7 @@ import jakarta.persistence.EntityNotFoundException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -119,6 +120,34 @@ public class SpaceAccessService {
             throw new ApiException(ErrorCode.NOT_FOUND);
         }
         return context;
+    }
+
+    /**
+     * Content read gate for a multi-select space filter. Every requested space must be
+     * readable by identity content access — never by workspace administration, unlike
+     * {@link #requireRead} — and missing, cross-workspace, or Custom spaces the caller is
+     * not a member of all fail closed as 404. Archived spaces still pass because their
+     * pages remain readable (capped at VIEW). Runs a constant number of queries.
+     */
+    @Transactional(readOnly = true)
+    public void requireContentReadAll(UUID userId, Collection<UUID> spaceIds) {
+        if (spaceIds == null || spaceIds.isEmpty()) {
+            return;
+        }
+        Set<UUID> distinctIds = Set.copyOf(spaceIds);
+        SpaceStanding standing = standing(userId);
+        if (standing == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND);
+        }
+        List<Space> spaces = spaceRepository.findAllById(distinctIds);
+        if (spaces.size() != distinctIds.size()) {
+            throw new ApiException(ErrorCode.NOT_FOUND);
+        }
+        for (Space space : spaces) {
+            if (!standing.inWorkspace(space) || standing.level(space) == null) {
+                throw new ApiException(ErrorCode.NOT_FOUND);
+            }
+        }
     }
 
     /**
