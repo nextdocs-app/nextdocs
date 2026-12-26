@@ -1,10 +1,18 @@
+import type { SidebarTreeNode } from '../../../types/tree.types';
 import {
   buildLocalSearchHits,
   buildMatchSegments,
+  EMPTY_SEARCH_FILTERS,
   formatRelativeSearchTime,
+  formatSearchPlaceholder,
   getRecentDocumentIds,
+  getScopeFilterCount,
+  hasActiveSearchFilters,
+  hasScopeFilters,
   isEditorLinkShortcutTarget,
   recordRecentDocumentVisit,
+  segmentsToPlainText,
+  serializeSearchFiltersKey,
 } from '@/lib/search-helpers.util';
 
 describe('search-helpers.util', () => {
@@ -330,6 +338,353 @@ describe('search-helpers.util', () => {
       jest.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection);
 
       expect(isEditorLinkShortcutTarget(button)).toBe(false);
+    });
+  });
+
+  describe('search filter helpers', () => {
+    it('tracks active counts and produces an order-independent filter key', () => {
+      expect(getScopeFilterCount(EMPTY_SEARCH_FILTERS)).toBe(0);
+      expect(hasScopeFilters(EMPTY_SEARCH_FILTERS)).toBe(false);
+      expect(hasActiveSearchFilters(EMPTY_SEARCH_FILTERS)).toBe(false);
+
+      const titleOnly = { ...EMPTY_SEARCH_FILTERS, titleOnly: true };
+      expect(hasScopeFilters(titleOnly)).toBe(false);
+      expect(hasActiveSearchFilters(titleOnly)).toBe(true);
+      expect(formatSearchPlaceholder(titleOnly)).toBe('Search document titles...');
+
+      const a = {
+        titleOnly: true,
+        spaces: [
+          { id: 's-2', name: 'Design', icon: null },
+          { id: 's-1', name: 'Engineering', icon: null },
+        ],
+        pages: [{ id: 'p-1', title: 'API Spec', icon: null }],
+      };
+      const b = {
+        titleOnly: true,
+        spaces: [
+          { id: 's-1', name: 'Engineering', icon: null },
+          { id: 's-2', name: 'Design', icon: null },
+        ],
+        pages: [{ id: 'p-1', title: 'API Spec', icon: null }],
+      };
+
+      expect(getScopeFilterCount(a)).toBe(3);
+      expect(serializeSearchFiltersKey(a)).toBe(serializeSearchFiltersKey(b));
+      expect(formatSearchPlaceholder(a)).toBe('Search titles in 3 locations...');
+      expect(
+        formatSearchPlaceholder({
+          titleOnly: false,
+          spaces: [{ id: 's-1', name: 'Engineering', icon: null }],
+          pages: [],
+        })
+      ).toBe('Search in Engineering...');
+      expect(
+        formatSearchPlaceholder({
+          titleOnly: true,
+          spaces: [],
+          pages: [{ id: 'p-1', title: 'API Spec', icon: null }],
+        })
+      ).toBe('Search titles in API Spec...');
+      expect(
+        formatSearchPlaceholder({
+          titleOnly: false,
+          spaces: [
+            { id: 's-1', name: 'Engineering', icon: null },
+            { id: 's-2', name: 'Design', icon: null },
+          ],
+          pages: [],
+        })
+      ).toBe('Search in 2 locations...');
+      expect(
+        segmentsToPlainText([
+          { text: 'API ', match: false },
+          { text: 'Spec', match: true },
+        ])
+      ).toBe('API Spec');
+    });
+
+    it('filters local hits by a union of selected spaces and page subtrees', () => {
+      const hits = buildLocalSearchHits({
+        documents: [
+          {
+            id: 'private-root',
+            parentId: null,
+            meta: {
+              title: 'Private Note',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-05-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'private-child',
+            parentId: 'private-root',
+            meta: {
+              title: 'Nested Private Note',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-05-02T00:00:00Z',
+            },
+          },
+        ],
+        sidebarNodes: {
+          'private-root': {
+            id: 'private-root',
+            title: 'Private Note',
+            parentId: null,
+            orderKey: 'a0',
+            hasChildren: true,
+            effectiveAccessLevel: 'OWNER',
+            isExpanded: true,
+            isLoading: false,
+            children: ['private-child'],
+            childrenLoaded: true,
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-05-01T00:00:00Z',
+          },
+        },
+        spaceTrees: {
+          'space-eng': {
+            isRootLoading: false,
+            rootIds: ['eng-doc'],
+            nodes: {
+              'eng-doc': {
+                id: 'eng-doc',
+                title: 'Eng Note',
+                parentId: null,
+                orderKey: 'a0',
+                hasChildren: false,
+                effectiveAccessLevel: 'EDIT',
+                isExpanded: false,
+                isLoading: false,
+                children: [],
+                childrenLoaded: true,
+                createdAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-05-03T00:00:00Z',
+              },
+            },
+          },
+          'space-other': {
+            isRootLoading: false,
+            rootIds: ['other-doc'],
+            nodes: {
+              'other-doc': {
+                id: 'other-doc',
+                title: 'Other Note',
+                parentId: null,
+                orderKey: 'a0',
+                hasChildren: false,
+                effectiveAccessLevel: 'EDIT',
+                isExpanded: false,
+                isLoading: false,
+                children: [],
+                childrenLoaded: true,
+                createdAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-05-04T00:00:00Z',
+              },
+            },
+          },
+        },
+        spaces: {
+          'space-eng': { id: 'space-eng', name: 'Engineering', icon: null },
+          'space-other': { id: 'space-other', name: 'Other', icon: null },
+        },
+        query: 'Note',
+        filterSpaceIds: ['space-eng'],
+        filterPageIds: ['private-root'],
+      });
+
+      expect(hits.map((hit) => hit.documentId)).toEqual([
+        'eng-doc',
+        'private-child',
+        'private-root',
+      ]);
+    });
+
+    it('matches a selected page ancestor that is not a loaded tree node', () => {
+      const hits = buildLocalSearchHits({
+        documents: [
+          {
+            id: 'selected-root',
+            parentId: null,
+            meta: {
+              title: 'Root Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'child-doc',
+            parentId: 'selected-root',
+            meta: {
+              title: 'Child Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-02-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'other-doc',
+            parentId: 'other-root',
+            meta: {
+              title: 'Other Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-03-01T00:00:00Z',
+            },
+          },
+        ],
+        query: 'Page',
+        filterPageIds: ['selected-root'],
+      });
+
+      expect(hits.map((hit) => hit.documentId)).toEqual(['child-doc', 'selected-root']);
+    });
+
+    it('walks cached candidate parent links through unloaded ancestors', () => {
+      const hits = buildLocalSearchHits({
+        documents: [
+          {
+            id: 'leaf-doc',
+            parentId: 'mid-doc',
+            meta: {
+              title: 'Leaf Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-03-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'mid-doc',
+            parentId: 'selected-root',
+            meta: {
+              title: 'Middle Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-02-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'other-doc',
+            parentId: 'other-root',
+            meta: {
+              title: 'Other Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-04-01T00:00:00Z',
+            },
+          },
+        ],
+        query: 'Page',
+        filterPageIds: ['selected-root'],
+      });
+
+      expect(hits.map((hit) => hit.documentId)).toEqual(['leaf-doc', 'mid-doc']);
+    });
+
+    it('uses the freshest merged location at every hop across loaded and cached sources', () => {
+      const hits = buildLocalSearchHits({
+        documents: [
+          {
+            id: 'leaf-doc',
+            parentId: 'mid-doc',
+            meta: {
+              title: 'Leaf Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-03-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'mid-doc',
+            parentId: 'selected-root',
+            meta: {
+              title: 'Middle Page',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          },
+        ],
+        sidebarNodes: {
+          'mid-doc': {
+            id: 'mid-doc',
+            title: 'Middle Page',
+            parentId: null,
+            orderKey: 'a0',
+            hasChildren: true,
+            effectiveAccessLevel: 'EDIT',
+            isExpanded: false,
+            isLoading: false,
+            children: ['leaf-doc'],
+            childrenLoaded: true,
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-02-01T00:00:00Z',
+          },
+        },
+        query: 'Page',
+        filterPageIds: ['selected-root'],
+      });
+
+      // The newer loaded sidebar node says mid-doc is root-level; the older cached listing
+      // still points it at selected-root. Walking the merged map drops both mid-doc and
+      // its child rather than trusting a stale cached parent link.
+      expect(hits).toEqual([]);
+    });
+
+    it('matches selected ancestors through nested chains beyond the display breadcrumb cap', () => {
+      const sidebarNodes: Record<string, SidebarTreeNode> = {};
+      const rootId = 'deep-root';
+      let parentId: string | null = null;
+      for (let depth = 0; depth <= 20; depth += 1) {
+        const id = depth === 0 ? rootId : depth === 20 ? 'deep-leaf' : `deep-node-${depth}`;
+        sidebarNodes[id] = {
+          id,
+          title: depth === 20 ? 'Target Leaf' : `Node ${depth}`,
+          parentId,
+          orderKey: `a${String(depth).padStart(2, '0')}`,
+          hasChildren: depth < 20,
+          effectiveAccessLevel: 'EDIT',
+          isExpanded: depth < 20,
+          isLoading: false,
+          children: [],
+          childrenLoaded: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        };
+        parentId = id;
+      }
+
+      const hits = buildLocalSearchHits({
+        documents: [],
+        sidebarNodes,
+        query: 'Target',
+        filterPageIds: [rootId],
+      });
+
+      expect(hits.map((hit) => hit.documentId)).toEqual(['deep-leaf']);
+      expect(hits[0].breadcrumb).toHaveLength(16);
+    });
+
+    it('terminates page-scope matching on a cyclic ancestor chain', () => {
+      const hits = buildLocalSearchHits({
+        documents: [
+          {
+            id: 'cycle-a',
+            parentId: 'cycle-b',
+            meta: {
+              title: 'Cycle Page A',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          },
+          {
+            id: 'cycle-b',
+            parentId: 'cycle-a',
+            meta: {
+              title: 'Cycle Page B',
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+          },
+        ],
+        query: 'Cycle',
+        filterPageIds: ['missing-selected-page'],
+      });
+
+      expect(hits).toEqual([]);
     });
   });
 });
