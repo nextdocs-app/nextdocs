@@ -5,6 +5,7 @@ import type { LocalDocumentEntry } from '@/stores/documentList/documentList.type
 import type { SpaceSummary, SpaceTree } from '@/stores/spaceTree/spaceTree.slice';
 import type {
   SearchBreadcrumb,
+  SearchFilters,
   SearchHit,
   SearchSpace,
   SearchTextSegment,
@@ -106,6 +107,56 @@ export function buildMatchSegments(text: string, query: string): SearchTextSegme
   return segments;
 }
 
+export const EMPTY_SEARCH_FILTERS: SearchFilters = {
+  titleOnly: false,
+  spaces: [],
+  pages: [],
+};
+
+export function getScopeFilterCount(filters: SearchFilters): number {
+  return filters.spaces.length + filters.pages.length;
+}
+
+export function hasScopeFilters(filters: SearchFilters): boolean {
+  return filters.spaces.length > 0 || filters.pages.length > 0;
+}
+
+export function hasActiveSearchFilters(filters: SearchFilters): boolean {
+  return filters.titleOnly || hasScopeFilters(filters);
+}
+
+/**
+ * Deterministic identity for a filter selection so `useSearchResults` treats
+ * reordered IDs or fresh wrapper objects as the same request.
+ */
+export function serializeSearchFiltersKey(filters: SearchFilters): string {
+  const spaceIds = [...new Set(filters.spaces.map((space) => space.id))].sort();
+  const pageIds = [...new Set(filters.pages.map((page) => page.id))].sort();
+  return JSON.stringify({
+    titleOnly: filters.titleOnly,
+    spaceIds,
+    pageIds,
+  });
+}
+
+export function segmentsToPlainText(segments: SearchTextSegment[]): string {
+  return segments.map((segment) => segment.text).join('');
+}
+
+export function formatSearchPlaceholder(filters: SearchFilters): string {
+  const scopeCount = getScopeFilterCount(filters);
+  if (scopeCount === 0) {
+    return filters.titleOnly ? 'Search document titles...' : 'Search documents and content...';
+  }
+  if (scopeCount === 1) {
+    const label = filters.spaces[0]?.name || filters.pages[0]?.title || 'Untitled';
+    return filters.titleOnly ? `Search titles in ${label}...` : `Search in ${label}...`;
+  }
+  return filters.titleOnly
+    ? `Search titles in ${scopeCount} locations...`
+    : `Search in ${scopeCount} locations...`;
+}
+
 /** Formats an ISO timestamp as a compact "Edited 2m ago" label for a result row. */
 export function formatRelativeSearchTime(value: string | null | undefined): string {
   const relative = formatRelativeTime(value, { style: 'compact' });
@@ -159,6 +210,8 @@ export interface BuildLocalSearchHitsInput {
   spaces?: Record<string, SpaceSummary>;
   recentIds?: string[];
   query: string;
+  filterSpaceIds?: string[];
+  filterPageIds?: string[];
   limit?: number;
 }
 
@@ -176,6 +229,8 @@ export function buildLocalSearchHits({
   spaces = {},
   recentIds = [],
   query,
+  filterSpaceIds = [],
+  filterPageIds = [],
   limit = 10,
 }: BuildLocalSearchHitsInput): SearchHit[] {
   const trashedIds = new Set([
@@ -281,12 +336,44 @@ export function buildLocalSearchHits({
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
   const recentOrder = new Map(recentIds.map((id, index) => [id, index]));
+  const nodeMaps = [sidebarNodes, sharedNodes, ...spaceNodeMaps];
+  const spaceIdFilter = new Set(filterSpaceIds);
+  const pageIdFilter = new Set(filterPageIds);
+  const hasLocationFilter = spaceIdFilter.size > 0 || pageIdFilter.size > 0;
+
+  // Resolve breadcrumbs once per candidate when filtering locally so union matching
+  // (OR across selected spaces and page subtrees) checks ancestors too.
+  const breadcrumbsById = new Map<string, SearchBreadcrumb[]>();
+  const getBreadcrumbs = (doc: CandidateDocument): SearchBreadcrumb[] => {
+    const cached = breadcrumbsById.get(doc.id);
+    if (cached) {
+      return cached;
+    }
+    const chain = resolveTreeBreadcrumbs(doc.parentId ?? null, nodeMaps);
+    breadcrumbsById.set(doc.id, chain);
+    return chain;
+  };
 
   const filtered = Array.from(candidates.values()).filter((doc) => {
-    if (!needle) {
+    if (needle && !doc.title.toLowerCase().includes(needle)) {
+      return false;
+    }
+    if (!hasLocationFilter) {
       return true;
     }
-    return doc.title.toLowerCase().includes(needle);
+    if (doc.space && spaceIdFilter.has(doc.space.id)) {
+      return true;
+    }
+    if (pageIdFilter.has(doc.id)) {
+      return true;
+    }
+    if (pageIdFilter.size > 0) {
+      const chain = getBreadcrumbs(doc);
+      if (chain.some((crumb) => pageIdFilter.has(crumb.id))) {
+        return true;
+      }
+    }
+    return false;
   });
 
   filtered.sort((a, b) => {
@@ -309,13 +396,11 @@ export function buildLocalSearchHits({
     return toSortableTimestamp(b.updatedAt) - toSortableTimestamp(a.updatedAt);
   });
 
-  const nodeMaps = [sidebarNodes, sharedNodes, ...spaceNodeMaps];
-
   return filtered.slice(0, limit).map((doc) => ({
     documentId: doc.id,
     title: needle ? buildMatchSegments(doc.title, trimmed) : [{ text: doc.title, match: false }],
     snippet: [],
-    breadcrumb: resolveTreeBreadcrumbs(doc.parentId ?? null, nodeMaps),
+    breadcrumb: getBreadcrumbs(doc),
     space: doc.space,
     icon: doc.icon,
     updatedAt: doc.updatedAt,

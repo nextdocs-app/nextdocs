@@ -15,6 +15,24 @@ export interface SearchSpace {
   name: string;
 }
 
+export interface SearchSpaceFilter {
+  id: string;
+  name: string;
+  icon: DocumentIcon | null;
+}
+
+export interface SearchPageFilter {
+  id: string;
+  title: string;
+  icon: DocumentIcon | null;
+}
+
+export interface SearchFilters {
+  titleOnly: boolean;
+  spaces: SearchSpaceFilter[];
+  pages: SearchPageFilter[];
+}
+
 export interface SearchHit {
   documentId: string;
   title: SearchTextSegment[];

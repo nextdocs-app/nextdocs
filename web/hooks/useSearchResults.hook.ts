@@ -1,21 +1,30 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EMPTY_SEARCH_FILTERS, serializeSearchFiltersKey } from '@/lib/search-helpers.util';
 import { ApiError } from '@/services/api-client';
-import { DEFAULT_SEARCH_LIMIT, searchService } from '@/services/search.service';
-import type { SearchHit } from '@/types/search.types';
+import {
+  DEFAULT_SEARCH_LIMIT,
+  searchService,
+  type SearchRequestOptions,
+} from '@/services/search.service';
+import type { SearchFilters, SearchHit } from '@/types/search.types';
 
 export type SearchMode = 'recent' | 'search' | 'offline' | 'guest';
+export type SearchErrorKind = 'general' | 'scope-not-found';
 
-/** A message that only applies to the query it was produced for. */
-interface QueryScopedMessage {
-  query: string;
+/** A message that only applies to the query + filter combination it was produced for. */
+interface RequestScopedMessage {
+  key: string;
   message: string;
+  kind?: SearchErrorKind;
 }
 
 const SEARCH_DEBOUNCE_MS = 180;
 /** A search that never settles must not leave the skeletons up forever. */
 const SEARCH_TIMEOUT_MS = 10_000;
+const SCOPE_NOT_FOUND_MESSAGE =
+  'One of the selected spaces or pages is no longer available. Update or clear your filters and try again.';
 
 export interface SearchResultsState {
   hits: SearchHit[];
@@ -28,54 +37,96 @@ export interface SearchResultsState {
    */
   loadMoreError: string | null;
   errorMessage: string | null;
+  errorKind: SearchErrorKind | null;
   fallbackNotice: string | null;
   mode: SearchMode;
   loadMore: () => Promise<void>;
   retry: () => void;
 }
 
+function parseFilterKey(filterKey: string): {
+  titleOnly: boolean;
+  spaceIds: string[];
+  pageIds: string[];
+} {
+  return JSON.parse(filterKey) as {
+    titleOnly: boolean;
+    spaceIds: string[];
+    pageIds: string[];
+  };
+}
+
+function buildSearchOptions(
+  parsedFilters: { titleOnly: boolean; spaceIds: string[]; pageIds: string[] },
+  offset: number,
+  signal: AbortSignal
+): SearchRequestOptions {
+  const options: SearchRequestOptions = {
+    limit: DEFAULT_SEARCH_LIMIT,
+    offset,
+    signal,
+  };
+  if (parsedFilters.titleOnly) {
+    options.titleOnly = true;
+  }
+  if (parsedFilters.spaceIds.length > 0) {
+    options.spaceIds = parsedFilters.spaceIds;
+  }
+  if (parsedFilters.pageIds.length > 0) {
+    options.pageIds = parsedFilters.pageIds;
+  }
+  return options;
+}
+
 /**
  * Owns the remote search lifecycle for the quick-search dialog: debounce,
- * cancellation, pagination, and the query-scoped error/fallback messages.
+ * cancellation, pagination, and the request-scoped error/fallback messages.
  *
- * Everything the caller renders is derived from the current query, so a stale
- * response or a message from a previous query can never surface: `hits` count
- * as current only when `resultsQuery` matches, and errors/fallbacks carry the
- * query they were produced for.
+ * Everything the caller renders is derived from the current query and filter
+ * selection, so a stale response or a message from a previous request can never
+ * surface: `hits` count as current only when `resultsKey` matches, and
+ * errors/fallbacks carry the key they were produced for.
  */
 export function useSearchResults({
   query,
+  filters = EMPTY_SEARCH_FILTERS,
   accessToken,
   isAuthenticated,
   isOnline,
 }: {
   query: string;
+  filters?: SearchFilters;
   accessToken: string | null;
   isAuthenticated: boolean;
   isOnline: boolean;
 }): SearchResultsState {
   const trimmedQuery = query.trim();
+  const filterKey = serializeSearchFiltersKey(filters);
+  const parsedFilters = useMemo(() => parseFilterKey(filterKey), [filterKey]);
+  const hasScope = parsedFilters.spaceIds.length > 0 || parsedFilters.pageIds.length > 0;
+  const requestKey = `${trimmedQuery}\0${filterKey}`;
   const canUseRemoteSearch = Boolean(isAuthenticated && accessToken && isOnline);
 
   const [hits, setHits] = useState<SearchHit[]>([]);
-  const [resultsQuery, setResultsQuery] = useState('');
+  const [resultsKey, setResultsKey] = useState('');
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [error, setError] = useState<QueryScopedMessage | null>(null);
-  const [loadMoreError, setLoadMoreError] = useState<QueryScopedMessage | null>(null);
-  const [fallback, setFallback] = useState<QueryScopedMessage | null>(null);
+  const [error, setError] = useState<RequestScopedMessage | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<RequestScopedMessage | null>(null);
+  const [fallback, setFallback] = useState<RequestScopedMessage | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const prevQueryRef = useRef('');
 
   // True from the moment a first-page request is scheduled until it settles. An
   // accessToken refresh refetches without changing the query, so `resultsAreCurrent`
   // cannot stand in for this: the refresh would be invisible and paging could race it.
   const [isFirstPagePending, setIsFirstPagePending] = useState(false);
 
-  const fallbackNotice = fallback && fallback.query === trimmedQuery ? fallback.message : null;
+  const fallbackNotice = fallback && fallback.key === requestKey ? fallback.message : null;
 
   const mode: SearchMode = !trimmedQuery
     ? 'recent'
@@ -87,32 +138,39 @@ export function useSearchResults({
 
   // A remote failure is only this view's problem while remote search is the mode. In the
   // offline fallback the cached matches are the answer, so an error must not hide them.
-  const errorMessage =
-    mode === 'search' && error && error.query === trimmedQuery ? error.message : null;
+  const activeError = mode === 'search' && error && error.key === requestKey ? error : null;
+  const errorMessage = activeError?.message ?? null;
+  const errorKind = activeError?.kind ?? null;
   const loadMoreErrorMessage =
-    loadMoreError && loadMoreError.query === trimmedQuery ? loadMoreError.message : null;
+    loadMoreError && loadMoreError.key === requestKey ? loadMoreError.message : null;
 
-  const resultsAreCurrent = resultsQuery === trimmedQuery;
+  const resultsAreCurrent = resultsKey === requestKey;
   const isLoading =
     mode === 'search' && !errorMessage && (isFirstPagePending || !resultsAreCurrent);
 
   const settleWithFallback = useCallback(
     (message: string) => {
-      setFallback({ query: trimmedQuery, message });
+      setFallback({ key: requestKey, message });
       setHits([]);
-      setResultsQuery(trimmedQuery);
+      setResultsKey(requestKey);
       setHasMore(false);
     },
-    [trimmedQuery]
+    [requestKey]
   );
 
   useEffect(() => {
     abortControllerRef.current?.abort();
 
     if (!trimmedQuery || !canUseRemoteSearch || !accessToken) {
+      prevQueryRef.current = trimmedQuery;
       setIsFirstPagePending(false);
       return;
     }
+
+    // Typing debounces so keystrokes do not flood the API, while toggling a filter
+    // or retrying on the same query feels immediate.
+    const debounceMs = trimmedQuery === prevQueryRef.current ? 0 : SEARCH_DEBOUNCE_MS;
+    prevQueryRef.current = trimmedQuery;
 
     const requestId = ++requestSeqRef.current;
     setIsFirstPagePending(true);
@@ -127,25 +185,25 @@ export function useSearchResults({
       }, SEARCH_TIMEOUT_MS);
 
       const run = async () => {
-        // A new query owns the list: a pending "load more" and its failure belong to the old
+        // A new request owns the list: a pending "load more" and its failure belong to the old
         // one, so neither may survive into the new result set.
         setIsLoadingMore(false);
         setLoadMoreError(null);
 
         try {
-          const response = await searchService.search(accessToken, trimmedQuery, {
-            limit: DEFAULT_SEARCH_LIMIT,
-            offset: 0,
-            signal: controller.signal,
-          });
+          const response = await searchService.search(
+            accessToken,
+            trimmedQuery,
+            buildSearchOptions(parsedFilters, 0, controller.signal)
+          );
           if (controller.signal.aborted || requestSeqRef.current !== requestId) {
             return;
           }
           setHits(response.items);
-          setResultsQuery(trimmedQuery);
+          setResultsKey(requestKey);
           setHasMore(response.hasMore);
           setNextOffset(response.nextOffset);
-          // A message produced for an earlier attempt at this same query must not outlive
+          // A message produced for an earlier attempt at this same request must not outlive
           // its success: the fallback mode would keep the fresh hits off the screen, and a
           // stale error would leave the failure panel up over them.
           setError(null);
@@ -156,7 +214,8 @@ export function useSearchResults({
           }
           if (timedOut) {
             setError({
-              query: trimmedQuery,
+              key: requestKey,
+              kind: 'general',
               message: 'Search is taking too long. Check your connection and try again.',
             });
             return;
@@ -168,6 +227,17 @@ export function useSearchResults({
             return;
           }
           if (requestError instanceof ApiError && requestError.status === 404) {
+            // Scoped searches fail closed as 404 when a selected space or page is
+            // missing, trashed, or no longer readable. Falling back to local titles
+            // would falsely claim search is disabled and hide the broken filter.
+            if (hasScope) {
+              setError({
+                key: requestKey,
+                kind: 'scope-not-found',
+                message: SCOPE_NOT_FOUND_MESSAGE,
+              });
+              return;
+            }
             settleWithFallback('Full-text search is unavailable — showing matching titles.');
             return;
           }
@@ -176,7 +246,8 @@ export function useSearchResults({
             return;
           }
           setError({
-            query: trimmedQuery,
+            key: requestKey,
+            kind: 'general',
             message:
               requestError instanceof Error
                 ? requestError.message
@@ -193,13 +264,22 @@ export function useSearchResults({
       };
 
       void run();
-    }, SEARCH_DEBOUNCE_MS);
+    }, debounceMs);
 
     return () => {
       window.clearTimeout(timer);
       abortControllerRef.current?.abort();
     };
-  }, [trimmedQuery, canUseRemoteSearch, accessToken, retryNonce, settleWithFallback]);
+  }, [
+    trimmedQuery,
+    requestKey,
+    parsedFilters,
+    hasScope,
+    canUseRemoteSearch,
+    accessToken,
+    retryNonce,
+    settleWithFallback,
+  ]);
 
   const loadMore = useCallback(async () => {
     if (
@@ -226,11 +306,11 @@ export function useSearchResults({
     setIsLoadingMore(true);
 
     try {
-      const response = await searchService.search(accessToken, trimmedQuery, {
-        limit: DEFAULT_SEARCH_LIMIT,
-        offset: nextOffset,
-        signal: controller.signal,
-      });
+      const response = await searchService.search(
+        accessToken,
+        trimmedQuery,
+        buildSearchOptions(parsedFilters, nextOffset, controller.signal)
+      );
       if (controller.signal.aborted || requestSeqRef.current !== requestId) {
         return;
       }
@@ -247,7 +327,7 @@ export function useSearchResults({
       // silent return would leave the paging control waiting forever.
       if (timedOut) {
         setLoadMoreError({
-          query: trimmedQuery,
+          key: requestKey,
           message: 'Loading more results is taking too long. Try again.',
         });
         return;
@@ -261,11 +341,13 @@ export function useSearchResults({
       // A failed next page is not a failed search: report it where the paging control is
       // and keep the results the user already has.
       setLoadMoreError({
-        query: trimmedQuery,
+        key: requestKey,
         message:
-          requestError instanceof Error
-            ? requestError.message
-            : 'Unable to load more search results.',
+          hasScope && requestError instanceof ApiError && requestError.status === 404
+            ? SCOPE_NOT_FOUND_MESSAGE
+            : requestError instanceof Error
+              ? requestError.message
+              : 'Unable to load more search results.',
       });
     } finally {
       // Always settle: an aborted or timed-out page has no other owner to clear the flag.
@@ -276,6 +358,9 @@ export function useSearchResults({
     accessToken,
     canUseRemoteSearch,
     trimmedQuery,
+    requestKey,
+    parsedFilters,
+    hasScope,
     hasMore,
     isLoading,
     isFirstPagePending,
@@ -291,15 +376,15 @@ export function useSearchResults({
   }, []);
 
   return {
-    // Another query's rows are not this query's results: rendering them would show stale
-    // hits under the new query, so the honest answer is an empty list until the new one
-    // settles.
+    // Another query or filter selection's rows are not this request's results: rendering
+    // them would show stale hits under the new criteria, so return empty until settled.
     hits: resultsAreCurrent ? hits : [],
     hasMore: resultsAreCurrent ? hasMore : false,
     isLoading,
     isLoadingMore,
     loadMoreError: loadMoreErrorMessage,
     errorMessage,
+    errorKind,
     fallbackNotice,
     mode,
     loadMore,

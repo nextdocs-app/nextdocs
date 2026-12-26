@@ -1,11 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useSearchResults } from '../../../hooks/useSearchResults.hook';
+import { EMPTY_SEARCH_FILTERS } from '../../../lib/search-helpers.util';
 import { ApiError } from '../../../services/api-client';
 import { searchService } from '../../../services/search.service';
+import type { SearchFilters } from '../../../types/search.types';
 
 jest.mock('../../../services/search.service', () => ({
   DEFAULT_SEARCH_LIMIT: 20,
   MAX_SEARCH_QUERY_LENGTH: 200,
+  MAX_SEARCH_SCOPE_FILTERS: 20,
   searchService: {
     search: jest.fn(),
   },
@@ -21,16 +24,29 @@ const hit = (documentId: string) => ({
   updatedAt: null,
 });
 
-function setup(query: string, accessToken: string | null = 'token-1') {
+function setup(
+  query: string,
+  accessToken: string | null = 'token-1',
+  filters: SearchFilters = EMPTY_SEARCH_FILTERS
+) {
   return renderHook(
-    ({ currentQuery, token }: { currentQuery: string; token: string | null }) =>
+    ({
+      currentQuery,
+      token,
+      currentFilters,
+    }: {
+      currentQuery: string;
+      token: string | null;
+      currentFilters: SearchFilters;
+    }) =>
       useSearchResults({
         query: currentQuery,
+        filters: currentFilters,
         accessToken: token,
         isAuthenticated: token !== null,
         isOnline: true,
       }),
-    { initialProps: { currentQuery: query, token: accessToken } }
+    { initialProps: { currentQuery: query, token: accessToken, currentFilters: filters } }
   );
 }
 
@@ -54,7 +70,7 @@ describe('useSearchResults', () => {
     const { result, rerender } = setup('a');
     await waitFor(() => expect(result.current.hits).toHaveLength(1));
 
-    rerender({ currentQuery: 'ab', token: 'token-1' });
+    rerender({ currentQuery: 'ab', token: 'token-1', currentFilters: EMPTY_SEARCH_FILTERS });
 
     expect(result.current.hits).toEqual([]);
     expect(result.current.hasMore).toBe(false);
@@ -116,7 +132,7 @@ describe('useSearchResults', () => {
     await waitFor(() => expect(result.current.hits).toHaveLength(1));
     expect(result.current.isLoading).toBe(false);
 
-    rerender({ currentQuery: 'sync', token: 'token-2' });
+    rerender({ currentQuery: 'sync', token: 'token-2', currentFilters: EMPTY_SEARCH_FILTERS });
 
     // The query still matches its results, but the refresh owns the list: paging must wait
     // for it instead of racing it with a second request at the old offset.
@@ -184,6 +200,130 @@ describe('useSearchResults', () => {
       // The timeout must release the flag, or the paging control could never retry.
       expect(result.current.hits).toHaveLength(2);
       expect(result.current.loadMoreError).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops previous hits immediately when filters change and sends updated filter options', async () => {
+    (searchService.search as jest.Mock)
+      .mockResolvedValueOnce({
+        query: 'roadmap',
+        items: [hit('body-hit')],
+        hasMore: false,
+        nextOffset: 1,
+      })
+      .mockReturnValueOnce(new Promise(() => {}));
+
+    const { result, rerender } = setup('roadmap');
+    await waitFor(() => expect(result.current.hits).toEqual([hit('body-hit')]));
+
+    const nextFilters: SearchFilters = {
+      titleOnly: true,
+      spaces: [{ id: 'space-1', name: 'Product', icon: null }],
+      pages: [{ id: 'page-1', title: 'Specs', icon: null }],
+    };
+    rerender({ currentQuery: 'roadmap', token: 'token-1', currentFilters: nextFilters });
+
+    expect(result.current.hits).toEqual([]);
+    expect(result.current.isLoading).toBe(true);
+
+    await waitFor(() =>
+      expect(searchService.search).toHaveBeenLastCalledWith('token-1', 'roadmap', {
+        limit: 20,
+        offset: 0,
+        titleOnly: true,
+        spaceIds: ['space-1'],
+        pageIds: ['page-1'],
+        signal: expect.any(AbortSignal),
+      })
+    );
+  });
+
+  it('reports a scoped 404 as an unavailable filter target instead of offline fallback', async () => {
+    (searchService.search as jest.Mock).mockRejectedValueOnce(new ApiError('Not Found', 404));
+
+    const scopedFilters: SearchFilters = {
+      titleOnly: false,
+      spaces: [{ id: 'space-gone', name: 'Deleted Space', icon: null }],
+      pages: [],
+    };
+    const { result } = setup('roadmap', 'token-1', scopedFilters);
+
+    await waitFor(() => expect(result.current.errorKind).toBe('scope-not-found'));
+    expect(result.current.mode).toBe('search');
+    expect(result.current.fallbackNotice).toBeNull();
+    expect(result.current.errorMessage).toMatch(/selected spaces or pages is no longer available/i);
+  });
+
+  it('keeps loaded rows when loadMore hits a scoped 404', async () => {
+    (searchService.search as jest.Mock)
+      .mockResolvedValueOnce({
+        query: 'roadmap',
+        items: [hit('hit-1')],
+        hasMore: true,
+        nextOffset: 1,
+      })
+      .mockRejectedValueOnce(new ApiError('Not Found', 404));
+
+    const scopedFilters: SearchFilters = {
+      titleOnly: false,
+      spaces: [{ id: 'space-1', name: 'Product', icon: null }],
+      pages: [],
+    };
+    const { result } = setup('roadmap', 'token-1', scopedFilters);
+    await waitFor(() => expect(result.current.hits).toEqual([hit('hit-1')]));
+
+    await act(async () => {
+      await result.current.loadMore();
+    });
+
+    expect(result.current.hits).toEqual([hit('hit-1')]);
+    expect(result.current.loadMoreError).toMatch(
+      /selected spaces or pages is no longer available/i
+    );
+  });
+
+  it('debounces query edits by 180ms while dispatching filter toggles immediately', async () => {
+    jest.useFakeTimers();
+    try {
+      (searchService.search as jest.Mock).mockResolvedValue({
+        query: 'roadmap',
+        items: [],
+        hasMore: false,
+        nextOffset: 0,
+      });
+
+      const { rerender } = setup('roadmap');
+      expect(searchService.search).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(179);
+      });
+      expect(searchService.search).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(searchService.search).toHaveBeenCalledTimes(1);
+
+      rerender({
+        currentQuery: 'roadmap',
+        token: 'token-1',
+        currentFilters: { ...EMPTY_SEARCH_FILTERS, titleOnly: true },
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(0);
+        await Promise.resolve();
+      });
+      expect(searchService.search).toHaveBeenCalledTimes(2);
+      expect(searchService.search).toHaveBeenLastCalledWith('token-1', 'roadmap', {
+        limit: 20,
+        offset: 0,
+        titleOnly: true,
+        signal: expect.any(AbortSignal),
+      });
     } finally {
       jest.useRealTimers();
     }
