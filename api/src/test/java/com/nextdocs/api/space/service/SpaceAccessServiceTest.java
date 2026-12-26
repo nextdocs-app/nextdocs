@@ -20,6 +20,7 @@ import com.nextdocs.api.workspace.service.WorkspaceAccessService;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -367,5 +368,100 @@ class SpaceAccessServiceTest {
         when(workspaceAccessService.findMember(userId)).thenReturn(Optional.empty());
 
         assertThat(accessService.visibleSpaceIds(userId, List.of(space))).isEmpty();
+    }
+
+    @Test
+    void requireContentReadAll_emptySelectionSkipsEveryLookup() {
+        accessService.requireContentReadAll(userId, List.of());
+        accessService.requireContentReadAll(userId, null);
+
+        org.mockito.Mockito.verifyNoInteractions(workspaceAccessService, memberRepository, spaceRepository);
+    }
+
+    @Test
+    void requireContentReadAll_admitsPublicJoinedAndArchivedSpaces() {
+        callerViewingSpaces(WorkspaceRole.MEMBER);
+        Space publicSpace = Space.builder()
+                .id(UUID.randomUUID())
+                .workspace(workspace)
+                .name("Handbook")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        Space archivedJoined = Space.builder()
+                .id(UUID.randomUUID())
+                .workspace(workspace)
+                .name("Archive")
+                .accessMode(SpaceAccessMode.CUSTOM)
+                .archivedAt(OffsetDateTime.now())
+                .build();
+        when(memberRepository.findAllByUser_Id(userId))
+                .thenReturn(List.of(
+                        memberOf(space, DocumentAccessLevel.VIEW), memberOf(archivedJoined, DocumentAccessLevel.VIEW)));
+        when(spaceRepository.findAllById(Set.of(space.getId(), publicSpace.getId(), archivedJoined.getId())))
+                .thenReturn(List.of(space, publicSpace, archivedJoined));
+
+        accessService.requireContentReadAll(
+                userId, List.of(space.getId(), publicSpace.getId(), archivedJoined.getId()));
+
+        org.mockito.Mockito.verify(spaceRepository, org.mockito.Mockito.times(1))
+                .findAllById(Set.of(space.getId(), publicSpace.getId(), archivedJoined.getId()));
+        org.mockito.Mockito.verify(memberRepository, org.mockito.Mockito.times(1))
+                .findAllByUser_Id(userId);
+        org.mockito.Mockito.verify(workspaceAccessService, org.mockito.Mockito.times(1))
+                .findMember(userId);
+    }
+
+    @Test
+    void requireContentReadAll_neverFallsBackToWorkspaceAdministration() {
+        callerViewingSpaces(WorkspaceRole.ADMIN);
+        when(memberRepository.findAllByUser_Id(userId)).thenReturn(List.of());
+        when(spaceRepository.findAllById(Set.of(space.getId()))).thenReturn(List.of(space));
+
+        assertThatThrownBy(() -> accessService.requireContentReadAll(userId, List.of(space.getId())))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    }
+
+    @Test
+    void requireContentReadAll_failsClosedWhenAnySelectedSpaceIsMissingForeignOrUnjoined() {
+        callerViewingSpaces(WorkspaceRole.MEMBER);
+        Space publicSpace = Space.builder()
+                .id(UUID.randomUUID())
+                .workspace(workspace)
+                .name("Public")
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+        UUID missingId = UUID.randomUUID();
+        Space foreign = Space.builder()
+                .id(UUID.randomUUID())
+                .workspace(
+                        Workspace.builder().id(UUID.randomUUID()).name("Other").build())
+                .accessMode(SpaceAccessMode.PUBLIC)
+                .everyoneAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+
+        when(memberRepository.findAllByUser_Id(userId)).thenReturn(List.of());
+
+        // One of two spaces missing from the repository result.
+        when(spaceRepository.findAllById(Set.of(publicSpace.getId(), missingId)))
+                .thenReturn(List.of(publicSpace));
+        assertNotFoundBatch(List.of(publicSpace.getId(), missingId));
+
+        // Foreign workspace space alongside a valid one.
+        when(spaceRepository.findAllById(Set.of(publicSpace.getId(), foreign.getId())))
+                .thenReturn(List.of(publicSpace, foreign));
+        assertNotFoundBatch(List.of(publicSpace.getId(), foreign.getId()));
+
+        // Caller is not a workspace member at all.
+        when(workspaceAccessService.findMember(userId)).thenReturn(Optional.empty());
+        assertNotFoundBatch(List.of(publicSpace.getId()));
+    }
+
+    private void assertNotFoundBatch(List<UUID> ids) {
+        assertThatThrownBy(() -> accessService.requireContentReadAll(userId, ids))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
     }
 }
