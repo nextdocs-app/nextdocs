@@ -1,6 +1,6 @@
 'use client';
 
-import { useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ReactReduxContext } from 'react-redux';
 import { ChevronRight, Layers, Lock } from '@/icons';
 import { DocumentGlyph } from '@/components/page/DocumentGlyph';
@@ -32,6 +32,8 @@ interface PeopleSectionProps {
   recentlyAddedUserIds: ReadonlySet<string>;
   onAccessSelect: (collab: Collaborator, value: CollaboratorDropdownValue) => void;
   onNavigate: (documentId: string) => void;
+  /** Opens the space or page an inherited group came from. */
+  onOpenSource?: (sourceId: string, kind: PeopleGroupKind) => void;
 }
 
 function findIconInState(
@@ -94,29 +96,29 @@ function GroupSourceIcon({
     return (
       <span
         style={tile.style}
-        className={`inline-flex h-7 w-7 flex-shrink-0 items-center justify-center overflow-hidden rounded-md select-none ${tile.className}`}
+        className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-md select-none ${tile.className}`}
         data-testid={icon ? undefined : 'space-placeholder'}
       >
         {icon ? (
           <PageIcon
             icon={icon}
-            size={icon.type === 'upload' || icon.type === 'link' ? 28 : 16}
+            size={icon.type === 'upload' || icon.type === 'link' ? 32 : 18}
             accessToken={accessToken ?? undefined}
           />
         ) : (
-          <Layers size={15} />
+          <Layers size={17} />
         )}
       </span>
     );
   }
 
   if (kind === 'document') {
-    return <DocumentGlyph icon={icon} accessToken={accessToken} />;
+    return <DocumentGlyph icon={icon} accessToken={accessToken} className="!h-8 !w-8" />;
   }
 
   return (
-    <span className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-muted-foreground select-none">
-      <Lock size={15} strokeWidth={1.75} />
+    <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-muted-foreground select-none">
+      <Lock size={17} strokeWidth={1.75} />
     </span>
   );
 }
@@ -126,15 +128,18 @@ function PeopleGroupBlock({
   accessToken,
   documentSpace,
   breadcrumbs,
+  onOpenSource,
   children,
 }: {
   group: PeopleGroup;
   accessToken?: string | null;
   documentSpace?: DocumentSpaceSummary | null;
   breadcrumbs?: DocumentBreadcrumbItem[];
+  onOpenSource?: (sourceId: string, kind: PeopleGroupKind) => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const listId = useId();
   const countLabel = `${group.people.length} ${group.people.length === 1 ? 'person' : 'people'}`;
   const subtitle =
     group.kind === 'blocked'
@@ -166,42 +171,74 @@ function PeopleGroupBlock({
     return storeIcon;
   })();
 
+  const sourceId = group.sourceId;
+  const handleOpenSource =
+    sourceId && onOpenSource ? () => onOpenSource(sourceId, group.kind) : null;
+
+  const toggleOpen = () => setOpen((current) => !current);
+
   return (
-    <section className="mt-1">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center gap-2.5 rounded-lg py-1 px-1.5 text-left hover:bg-sidebar-accent/40 transition-colors cursor-pointer group/group-block"
+    <section className="mt-1.5">
+      <div
+        onClick={toggleOpen}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left hover:bg-sidebar-accent/40 transition-colors group/group-block cursor-pointer"
       >
         <GroupSourceIcon kind={group.kind} icon={resolvedIcon} accessToken={accessToken} />
 
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-snug text-card-foreground">
-            {group.title}
-          </span>
-          <span className="block truncate text-[11.5px] leading-snug text-muted-foreground/60 mt-0.5">
+          {handleOpenSource ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenSource();
+              }}
+              aria-label={`${group.title}, open ${group.kind === 'space' ? 'space settings' : 'page'}`}
+              title={group.title}
+              className="block max-w-full truncate rounded-sm text-left text-[14px] font-medium leading-5 text-sidebar-foreground underline-offset-2 transition-colors hover:underline focus-visible:nd-focus-outline cursor-pointer"
+            >
+              {group.title}
+            </button>
+          ) : (
+            <span className="block truncate text-[14px] font-medium leading-5 text-sidebar-foreground">
+              {group.title}
+            </span>
+          )}
+          <span className="block truncate text-[13px] leading-4 text-muted-foreground">
             {subtitle}
           </span>
         </span>
 
-        <span className="flex-shrink-0 px-1 text-muted-foreground/60 transition-colors duration-150 group-hover/group-block:text-foreground">
+        <button
+          type="button"
+          aria-label={group.title}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleOpen();
+          }}
+          className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-150 hover:text-sidebar-foreground focus-visible:nd-focus-outline cursor-pointer"
+        >
           <ChevronRight
-            size={13}
+            size={14}
             className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
           />
-        </span>
-      </button>
+        </button>
+      </div>
 
-      {open && <ul className="space-y-0.5 pl-3">{children}</ul>}
+      {open && (
+        <ul id={listId} className="mt-1 space-y-1.5 pl-4">
+          {children}
+        </ul>
+      )}
     </section>
   );
 }
 
 /**
- * Notion's list shape: the viewer first, then ordinary rows, then a collapsible
- * row for each source with more than one other person. A source with one
- * person stays flat and carries a `From “…”` note instead of a header.
+ * Notion's list shape: the viewer first, then direct people, then a collapsible
+ * `From “…”` row for every inherited source, even when it holds one person.
  */
 export function PeopleSection({
   pinned,
@@ -218,8 +255,9 @@ export function PeopleSection({
   recentlyAddedUserIds,
   onAccessSelect,
   onNavigate,
+  onOpenSource,
 }: PeopleSectionProps) {
-  const renderRow = (collab: Collaborator, showSource = collab.userId === currentUserId) => {
+  const renderRow = (collab: Collaborator) => {
     const isSelf = collab.userId === currentUserId;
     const sourceId = collab.inheritedFromId || (collab.inherited && spaceId ? spaceId : null);
 
@@ -230,10 +268,13 @@ export function PeopleSection({
         isSelf={isSelf}
         canManageSharing={canManageSharing}
         spaceArchived={Boolean(documentSpace?.archived)}
-        detail={getPersonDetail(collab, {
-          recentlyAddedUserIds,
-          showSource,
-        })}
+        detail={
+          isSelf
+            ? null
+            : getPersonDetail(collab, {
+                recentlyAddedUserIds,
+              })
+        }
         onDetailClick={sourceId ? () => onNavigate(sourceId) : undefined}
         hasEffectivePublicLink={hasEffectivePublicLink}
         effectiveLinkAction={effectiveLinkAction}
@@ -246,11 +287,7 @@ export function PeopleSection({
 
   return (
     <div>
-      {topRows.length > 0 && (
-        <ul className="space-y-0.5">
-          {topRows.map((collab) => renderRow(collab, Boolean(collab.inherited)))}
-        </ul>
-      )}
+      {topRows.length > 0 && <ul className="space-y-1.5">{topRows.map(renderRow)}</ul>}
 
       {groups.map((group) => (
         <PeopleGroupBlock
@@ -259,8 +296,9 @@ export function PeopleSection({
           accessToken={accessToken}
           documentSpace={documentSpace}
           breadcrumbs={breadcrumbs}
+          onOpenSource={onOpenSource}
         >
-          {group.people.map((collab) => renderRow(collab, false))}
+          {group.people.map(renderRow)}
         </PeopleGroupBlock>
       ))}
     </div>

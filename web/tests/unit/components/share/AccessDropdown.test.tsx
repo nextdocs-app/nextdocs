@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AccessDropdown } from '@/components/share/AccessDropdown';
 import { getCollaboratorRowOptions } from '@/components/share/CollaboratorRow';
-import { normalizeTitle, withInheritedSuffix } from '@/components/share/shareOptions';
+import { withInheritedSuffix } from '@/components/share/shareOptions';
 import type { Collaborator } from '@/services/document.service';
 
 const baseCollab: Collaborator = {
@@ -104,10 +104,12 @@ describe('AccessDropdown', () => {
       />
     );
 
+    // The closed trigger stays clean without the inherited suffix.
     fireEvent.click(screen.getByRole('button', { name: 'Can view' }));
     const option = screen.getByRole('option', { name: 'Can edit (inherited)' });
     expect(option).toHaveTextContent('Can edit');
     expect(option).toHaveTextContent('(inherited)');
+    // The description is not folded into the accessible name.
     expect(option).toHaveTextContent('Can edit and manage sharing');
   });
 
@@ -184,7 +186,7 @@ describe('AccessDropdown', () => {
 });
 
 describe('getCollaboratorRowOptions', () => {
-  it('offers Inherit without a divider and separates No access', () => {
+  it('labels the matching level (inherited), offers Inherit, and separates No access', () => {
     const options = getCollaboratorRowOptions({
       ...baseCollab,
       inherited: false,
@@ -193,12 +195,30 @@ describe('getCollaboratorRowOptions', () => {
       inheritedAccessLevel: 'EDIT',
     });
 
+    const edit = options.find((o) => o.value === 'EDIT');
     const inherit = options.find((o) => o.value === 'INHERIT');
     const noAccess = options.find((o) => o.value === 'NO_ACCESS');
-    expect(inherit?.label).toBe('Inherit from Parent Wiki (can edit)');
-    expect(inherit?.dividerBefore).toBe(false);
+    expect(edit?.suffix).toBe('inherited');
+    expect(inherit).toEqual({
+      value: 'INHERIT',
+      label: 'Inherit from Parent Wiki (can edit)',
+      dividerBefore: false,
+    });
     expect(noAccess?.dividerBefore).toBe(true);
     expect(noAccess?.isDestructive).toBe(true);
+  });
+
+  it('labels the inherited level on an overridden No access row', () => {
+    const options = getCollaboratorRowOptions({
+      ...baseCollab,
+      accessLevel: 'NO_ACCESS',
+      inherited: false,
+      inheritedFromId: 'p-1',
+      inheritedAccessLevel: 'EDIT',
+    });
+
+    expect(options.find((o) => o.value === 'EDIT')?.suffix).toBe('inherited');
+    expect(options.find((o) => o.value === 'NO_ACCESS')?.suffix).toBeUndefined();
   });
 
   it('separates No access for inherited and direct rows', () => {
@@ -210,10 +230,6 @@ describe('getCollaboratorRowOptions', () => {
     expect(
       getCollaboratorRowOptions(baseCollab).find((o) => o.value === 'NO_ACCESS')?.dividerBefore
     ).toBe(true);
-  });
-
-  it('normalizes titles to single spaces', () => {
-    expect(normalizeTitle('  Parent   Wiki ')).toBe('Parent Wiki');
   });
 
   it('offers Owner for a page-level grant', () => {
@@ -232,15 +248,13 @@ describe('getCollaboratorRowOptions', () => {
     expect(revokeOptions[0].dividerBefore).toBe(true);
   });
 
-  it('keeps Inherit and No access apart on an override row', () => {
+  it('offers no suffix on a direct row without an inherited source', () => {
     const options = getCollaboratorRowOptions({
       ...baseCollab,
       inherited: false,
-      inheritedFromId: 'p-1',
-      inheritedFromTitle: 'Parent Wiki',
-      inheritedAccessLevel: 'EDIT',
+      inheritedFromId: null,
+      inheritedAccessLevel: null,
     });
-    expect(options.some((o) => o.value === 'INHERIT')).toBe(true);
-    expect(options.some((o) => o.value === 'NO_ACCESS')).toBe(true);
+    expect(options.every((o) => o.suffix === undefined)).toBe(true);
   });
 });

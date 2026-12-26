@@ -29,7 +29,7 @@ describe('getPeopleGroups', () => {
     expect(fallback.pinned).toBe(owner);
   });
 
-  it('keeps single-person sources flat and groups sources with multiple people', () => {
+  it('groups every inherited source, even when only one person comes from it', () => {
     const direct = person({ userId: 'bob' });
     const page = person({
       userId: 'carol',
@@ -55,12 +55,13 @@ describe('getPeopleGroups', () => {
     });
 
     expect(grouped.pinned).toBeNull();
-    expect(grouped.flat.map((collab) => collab.userId)).toEqual(['bob', 'grace']);
+    expect(grouped.flat.map((collab) => collab.userId)).toEqual(['bob']);
     expect(grouped.groups.map((group) => [group.kind, group.title, group.people.length])).toEqual([
       ['document', 'From “Product docs”', 2],
+      ['space', 'From “Engineering”', 1],
     ]);
     expect(getPersonDetail(page)).toBeNull();
-    expect(getPersonDetail(space, { showSource: true })).toBe('From “Engineering”');
+    expect(getPersonDetail(space)).toBeNull();
   });
 
   it('creates a collapsible group for each inherited source', () => {
@@ -103,9 +104,10 @@ describe('getPeopleGroups', () => {
 
     expect(grouped.groups.map((group) => [group.kind, group.title, group.people.length])).toEqual([
       ['document', 'From “Product docs”', 2],
+      ['document', 'From “Company wiki”', 1],
       ['space', 'From “Engineering”', 2],
     ]);
-    expect(grouped.flat.map((collab) => collab.userId)).toEqual(['c', 'f']);
+    expect(grouped.flat.map((collab) => collab.userId)).toEqual(['f']);
   });
 
   it('groups an inherited collaborator even when the pinned viewer shares the source', () => {
@@ -128,9 +130,11 @@ describe('getPeopleGroups', () => {
     });
 
     expect(grouped.pinned).toBe(viewer);
-    expect(grouped.groups).toEqual([]);
-    expect(grouped.flat).toEqual([bob]);
-    expect(getPersonDetail(bob, { showSource: true })).toBe('From “Engineering”');
+    expect(grouped.groups.map((group) => [group.kind, group.title, group.people.length])).toEqual([
+      ['space', 'From “Engineering”', 1],
+    ]);
+    expect(grouped.flat).toEqual([]);
+    expect(getPersonDetail(bob)).toBeNull();
   });
 
   it('keeps blocked people out of the flat list and in their own group', () => {
