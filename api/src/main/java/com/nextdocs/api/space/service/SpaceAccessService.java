@@ -15,6 +15,7 @@ import jakarta.persistence.EntityNotFoundException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -122,6 +123,45 @@ public class SpaceAccessService {
     }
 
     /**
+     * Content read gate for a multi-select space filter. Every requested space must be
+     * readable by identity content access — never by workspace administration, unlike
+     * {@link #requireRead} — and missing, cross-workspace, or Custom spaces the caller is
+     * not a member of all fail closed as 404. Archived spaces still pass because their
+     * pages remain readable (capped at VIEW). Runs a constant number of queries.
+     */
+    @Transactional(readOnly = true)
+    public void requireContentReadAll(UUID userId, Collection<UUID> spaceIds) {
+        requireContentReadAll(userId, spaceIds, () -> {});
+    }
+
+    /**
+     * Variant used by search's shared request deadline: invokes {@code beforeStatement}
+     * immediately before every database read so its transaction-local statement timeout
+     * shrinks with the remaining budget.
+     */
+    @Transactional(readOnly = true)
+    public void requireContentReadAll(UUID userId, Collection<UUID> spaceIds, Runnable beforeStatement) {
+        if (spaceIds == null || spaceIds.isEmpty()) {
+            return;
+        }
+        Set<UUID> distinctIds = Set.copyOf(spaceIds);
+        SpaceStanding standing = standing(userId, beforeStatement);
+        if (standing == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND);
+        }
+        beforeStatement.run();
+        List<Space> spaces = spaceRepository.findAllById(distinctIds);
+        if (spaces.size() != distinctIds.size()) {
+            throw new ApiException(ErrorCode.NOT_FOUND);
+        }
+        for (Space space : spaces) {
+            if (!standing.inWorkspace(space) || standing.level(space) == null) {
+                throw new ApiException(ErrorCode.NOT_FOUND);
+            }
+        }
+    }
+
+    /**
      * The subset of {@code spaces} the caller can find in navigation at all: their listed
      * memberships, every PUBLIC space of the workspace, and — for a workspace owner or
      * admin — the spaces they may administer without joining, which are exactly the spaces
@@ -138,10 +178,20 @@ public class SpaceAccessService {
      */
     @Transactional(readOnly = true)
     public Set<UUID> visibleSpaceIds(UUID userId, Collection<Space> spaces) {
+        return visibleSpaceIds(userId, spaces, () -> {});
+    }
+
+    /**
+     * Variant used by search's shared request deadline: invokes {@code beforeStatement}
+     * immediately before every database read (the workspace membership lookup and the
+     * caller's space-membership rows).
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> visibleSpaceIds(UUID userId, Collection<Space> spaces, Runnable beforeStatement) {
         if (spaces.isEmpty()) {
             return Set.of();
         }
-        SpaceStanding standing = standing(userId);
+        SpaceStanding standing = standing(userId, beforeStatement);
         if (standing == null) {
             return Set.of();
         }
@@ -160,13 +210,15 @@ public class SpaceAccessService {
      * every space under consideration, so a caller filtering a page does not pay per row;
      * null when the caller is not a member of any workspace.
      */
-    private SpaceStanding standing(UUID userId) {
+    private SpaceStanding standing(UUID userId, Runnable beforeStatement) {
+        beforeStatement.run();
         WorkspaceAccessService.Membership membership =
                 workspaceAccessService.findMember(userId).orElse(null);
         if (membership == null) {
             return null;
         }
         Map<UUID, DocumentAccessLevel> memberLevels = new HashMap<>();
+        beforeStatement.run();
         for (SpaceMember member : memberRepository.findAllByUser_Id(userId)) {
             memberLevels.put(member.getSpace().getId(), member.getAccessLevel());
         }
