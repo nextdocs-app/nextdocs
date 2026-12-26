@@ -102,6 +102,7 @@ import { CommentThreadStore, CommentThreadStoreAuth } from '@/lib/comment-thread
 import { useAttachmentHandlers } from './useAttachmentHandlers';
 import { DocumentPageHeader } from '@/components/page/DocumentPageHeader';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus.hook';
+import { sanitizeDocumentPageWidth } from '@/lib/document-width.util';
 import type { DocumentCover, DocumentIcon } from '@/types/document.types';
 import { BlockNoteViewWithMentions } from './mentions/BlockNoteViewWithMentions';
 import type { MentionConfig } from './mentions/MentionConfigContext';
@@ -1114,6 +1115,8 @@ export function EditorContent({
     [commentsUiEnabled, editor]
   );
 
+  const pageWidth = sanitizeDocumentPageWidth(meta.pageWidth);
+
   return (
     <div
       className={`flex flex-col w-full pb-[40vh] relative bg-background ${
@@ -1125,6 +1128,7 @@ export function EditorContent({
         title={meta.title}
         icon={meta.icon}
         cover={meta.cover}
+        pageWidth={pageWidth}
         isReadOnly={isReadOnly || isVersionHistoryOpen}
         canEdit={canEditPageMedia && !isVersionHistoryOpen}
         canUpload={canUploadPageMedia && !isVersionHistoryOpen}
@@ -1155,9 +1159,10 @@ export function EditorContent({
         <div
           className={
             isEditorVisible
-              ? 'w-full max-w-4xl mx-auto px-2 sm:px-4 animate-in fade-in duration-300'
+              ? 'nd-doc-column px-2 sm:px-4 animate-in fade-in duration-300'
               : 'hidden'
           }
+          data-page-width={pageWidth}
         >
           <BlockNoteViewWithMentions
             mentionConfig={mentionConfig}

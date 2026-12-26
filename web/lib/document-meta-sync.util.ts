@@ -2,15 +2,17 @@ import type * as Y from '@y/y';
 import { getYjsStringMap } from '@/lib/yjs.util';
 import { isConnectivityError, isUnauthorizedError } from '@/lib/cloud-connectivity.util';
 import type { DocumentAccessLevel } from '@/services/document.service';
+import type { DocumentPageWidth } from '@/types/document.types';
 
 // Yjs-shared document meta: the `meta` map carries the live title
-// (key `title`) and the page icon/cover JSON strings (keys `icon`/`cover`).
-// REST PATCH remains the durable source of truth for lists/trees; Yjs carries
-// the keystroke-instant cross-client update.
+// (key `title`), the page icon/cover JSON strings (keys `icon`/`cover`), and
+// the reading width preset (key `pageWidth`). REST PATCH remains the durable
+// source of truth for lists/trees; Yjs carries the instant cross-client update.
 export const YJS_META_MAP_KEY = 'meta';
 export const YJS_META_TITLE_KEY = 'title';
 export const YJS_META_ICON_KEY = 'icon';
 export const YJS_META_COVER_KEY = 'cover';
+export const YJS_META_PAGE_WIDTH_KEY = 'pageWidth';
 
 export interface MetaWriteRoute {
   canCloud: boolean;
@@ -231,4 +233,37 @@ export function mirrorIconCoverToYjs(
   } catch (err) {
     console.warn('Failed to mirror page icon/cover into Yjs:', err);
   }
+}
+
+/**
+ * Mirrors the reading column width preset into the shared Yjs map for instant
+ * cross-client sync. Echo guard tracks the value written so the synchronous
+ * map observer ignores our own write.
+ */
+export function mirrorPageWidthToYjs(
+  ydoc: Y.Doc | null,
+  pageWidth: DocumentPageWidth,
+  lastLocalPageWidthRef: React.MutableRefObject<DocumentPageWidth | null>
+): void {
+  if (!ydoc) {
+    return;
+  }
+  try {
+    const metaMap = getYjsStringMap(ydoc, YJS_META_MAP_KEY);
+    if (metaMap.get(YJS_META_PAGE_WIDTH_KEY) !== pageWidth) {
+      lastLocalPageWidthRef.current = pageWidth;
+      metaMap.set(YJS_META_PAGE_WIDTH_KEY, pageWidth);
+    }
+  } catch (err) {
+    console.warn('Failed to mirror page width into Yjs:', err);
+  }
+}
+
+/** Reverts an optimistic page width mirror after the server rejects it. */
+export function revertPageWidthInYjs(
+  ydoc: Y.Doc | null,
+  prevPageWidth: DocumentPageWidth,
+  lastLocalPageWidthRef: React.MutableRefObject<DocumentPageWidth | null>
+): void {
+  mirrorPageWidthToYjs(ydoc, prevPageWidth, lastLocalPageWidthRef);
 }

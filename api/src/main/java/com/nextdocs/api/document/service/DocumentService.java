@@ -19,6 +19,7 @@ import com.nextdocs.api.document.entity.AccessGrantEffect;
 import com.nextdocs.api.document.entity.Document;
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
 import com.nextdocs.api.document.entity.DocumentOrderSection;
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.document.entity.UserDocumentOrder;
 import com.nextdocs.api.document.repository.AccessGrantRepository;
 import com.nextdocs.api.document.repository.DocumentRepository;
@@ -252,6 +253,7 @@ public class DocumentService {
                 .space(space)
                 .workspace(workspace)
                 .siblingOrderKey(siblingOrderKey)
+                .pageWidth(request.pageWidth() != null ? request.pageWidth() : DocumentPageWidth.DEFAULT)
                 .build();
 
         iconCoverApplier.applyIconForCreate(document, request.icon());
@@ -472,6 +474,9 @@ public class DocumentService {
 
         iconCoverApplier.applyIcon(document, request.icon());
         iconCoverApplier.applyCover(document, request.cover());
+        if (request.pageWidth() != null) {
+            document.setPageWidth(request.pageWidth());
+        }
 
         Document saved = documentRepository.save(document);
         // An icon or cover save is not a title change; rebuilding the tsvector over the
@@ -676,6 +681,9 @@ public class DocumentService {
 
         iconCoverApplier.applyIcon(document, request.icon());
         iconCoverApplier.applyCover(document, request.cover());
+        if (request.pageWidth() != null) {
+            document.setPageWidth(request.pageWidth());
+        }
 
         Document saved = documentRepository.save(document);
         // Only a real rename needs the title vector rebuilt; icon and cover saves must
@@ -1281,6 +1289,7 @@ public class DocumentService {
                 purgeAt,
                 DocumentIconCoverMapper.toIconResponse(document),
                 DocumentIconCoverMapper.toCoverResponse(document),
+                document.getPageWidth() != null ? document.getPageWidth() : DocumentPageWidth.DEFAULT,
                 workspaceBranding);
     }
 

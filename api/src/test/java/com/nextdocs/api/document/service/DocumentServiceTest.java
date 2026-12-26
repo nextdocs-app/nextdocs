@@ -178,7 +178,8 @@ class DocumentServiceTest {
                 ApiException.class,
                 () -> documentService.insertDocument(
                         userId,
-                        new DocumentCreateRequest(documentId, "Doc", "AQID", null, null, null, null, null, null)));
+                        new DocumentCreateRequest(
+                                documentId, "Doc", "AQID", null, null, null, null, null, null, null)));
 
         // Yhub keeps a hard tombstone after a purge, so the id can never host a room
         // again. A conflict is permanent: the offline create queue stops retrying.
@@ -234,7 +235,7 @@ class DocumentServiceTest {
                     () -> documentService.create(
                             userId,
                             new DocumentCreateRequest(
-                                    UUID.fromString(id), "Doc", null, null, null, null, null, null, null)));
+                                    UUID.fromString(id), "Doc", null, null, null, null, null, null, null, null)));
             assertEquals(ErrorCode.VALIDATION_FAILED, error.getErrorCode());
         }
 
@@ -451,7 +452,7 @@ class DocumentServiceTest {
                 .passwordHash("$2a$12$hash")
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findById(documentId)).thenReturn(Optional.empty());
@@ -479,7 +480,7 @@ class DocumentServiceTest {
                 .passwordHash("$2a$12$hash")
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findById(documentId)).thenReturn(Optional.empty());
@@ -512,7 +513,7 @@ class DocumentServiceTest {
                 .updatedAt(OffsetDateTime.now(ZoneOffset.UTC))
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findById(documentId)).thenReturn(Optional.of(existing));
@@ -542,7 +543,7 @@ class DocumentServiceTest {
                 .deletedAt(OffsetDateTime.now(ZoneOffset.UTC))
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findById(documentId)).thenReturn(Optional.of(existing));
@@ -563,7 +564,7 @@ class DocumentServiceTest {
                 .passwordHash("$2a$12$hash")
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(null, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userDocumentOrderRepository.findMinOrderKeyByUserId(eq(userId), any()))
@@ -887,8 +888,8 @@ class DocumentServiceTest {
         when(permissionService.resolveAccess(requesterId, documentId)).thenReturn(DocumentAccessLevel.EDIT);
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var response =
-                documentService.update(requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null));
+        var response = documentService.update(
+                requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null, null));
 
         assertEquals("Updated title", response.title());
         verify(permissionService, atLeastOnce()).resolveAccess(requesterId, documentId);
@@ -906,7 +907,7 @@ class DocumentServiceTest {
         ApiException exception = assertThrows(
                 ApiException.class,
                 () -> documentService.update(
-                        requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null)));
+                        requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null, null)));
 
         assertEquals(ErrorCode.FORBIDDEN, exception.getErrorCode());
         verify(documentRepository, never()).save(any(Document.class));
@@ -922,7 +923,7 @@ class DocumentServiceTest {
         when(permissionService.resolveAccess(requesterId, documentId)).thenReturn(DocumentAccessLevel.EDIT);
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var response = documentService.update(requesterId, documentId, new DocumentUpdateRequest("", null, null));
+        var response = documentService.update(requesterId, documentId, new DocumentUpdateRequest("", null, null, null));
 
         assertEquals("Untitled", response.title());
     }
@@ -937,7 +938,8 @@ class DocumentServiceTest {
         when(permissionService.resolveAccess(requesterId, documentId)).thenReturn(DocumentAccessLevel.EDIT);
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var response = documentService.update(requesterId, documentId, new DocumentUpdateRequest("   ", null, null));
+        var response =
+                documentService.update(requesterId, documentId, new DocumentUpdateRequest("   ", null, null, null));
 
         assertEquals("Untitled", response.title());
     }
@@ -953,7 +955,7 @@ class DocumentServiceTest {
                 .passwordHash("$2a$12$hash")
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "My Doc", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findById(documentId)).thenReturn(Optional.empty());
@@ -978,10 +980,10 @@ class DocumentServiceTest {
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Re-saving the same title must not rebuild the body vector.
-        documentService.update(requesterId, documentId, new DocumentUpdateRequest("Shared doc", null, null));
+        documentService.update(requesterId, documentId, new DocumentUpdateRequest("Shared doc", null, null, null));
         verify(eventPublisher, never()).publishEvent(any(DocumentSearchTitleChangedEvent.class));
 
-        documentService.update(requesterId, documentId, new DocumentUpdateRequest("Renamed", null, null));
+        documentService.update(requesterId, documentId, new DocumentUpdateRequest("Renamed", null, null, null));
         verify(eventPublisher).publishEvent(any(DocumentSearchTitleChangedEvent.class));
     }
 
@@ -996,7 +998,9 @@ class DocumentServiceTest {
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.update(
-                requesterId, documentId, new DocumentUpdateRequest(null, new PageIconRequest("EMOJI", "🔐"), null));
+                requesterId,
+                documentId,
+                new DocumentUpdateRequest(null, new PageIconRequest("EMOJI", "🔐"), null, null));
 
         verify(eventPublisher, never()).publishEvent(any(DocumentSearchTitleChangedEvent.class));
     }
@@ -1158,7 +1162,7 @@ class DocumentServiceTest {
         User host = User.builder().id(hostOwnerId).passwordHash("$2a$12$hash").build();
         Document parent = Document.builder().id(parentId).creator(host).build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null);
+                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null, null);
 
         when(userRepository.findById(creatorId))
                 .thenReturn(Optional.of(
@@ -1188,7 +1192,7 @@ class DocumentServiceTest {
         User creator = User.builder().id(creatorId).passwordHash("$2a$12$hash").build();
         Document parent = Document.builder().id(parentId).creator(creator).build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null);
+                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null, null);
 
         when(userRepository.findById(creatorId)).thenReturn(Optional.of(creator));
         when(permissionService.requireEditAccess(creatorId, parentId)).thenReturn(parent);
@@ -1211,7 +1215,7 @@ class DocumentServiceTest {
         User creator = User.builder().id(creatorId).passwordHash("$2a$12$hash").build();
         Document parent = Document.builder().id(parentId).creator(creator).build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null);
+                new DocumentCreateRequest(null, "Nested", "AQID", parentId, null, null, null, null, null, null);
 
         when(userRepository.findById(creatorId)).thenReturn(Optional.of(creator));
         when(permissionService.requireEditAccess(creatorId, parentId)).thenReturn(parent);
@@ -1240,7 +1244,7 @@ class DocumentServiceTest {
                 .updatedAt(OffsetDateTime.now(ZoneOffset.UTC))
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "Retry", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "Retry", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(creatorId))
                 .thenReturn(Optional.of(
@@ -1269,7 +1273,7 @@ class DocumentServiceTest {
                 .title("Hosted")
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "Squat", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "Squat", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(strangerId))
                 .thenReturn(Optional.of(User.builder()
@@ -1297,7 +1301,7 @@ class DocumentServiceTest {
                 .space(space)
                 .build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(documentId, "Retry", "AQID", null, null, null, null, null, null);
+                new DocumentCreateRequest(documentId, "Retry", "AQID", null, null, null, null, null, null, null);
 
         when(userRepository.findById(creatorId))
                 .thenReturn(Optional.of(
@@ -1330,7 +1334,7 @@ class DocumentServiceTest {
                 .siblingOrderKey("a0")
                 .build();
         DocumentCreateRequest request = new DocumentCreateRequest(
-                null, "Child", "AQID", parentId, null, prevSiblingId, nextSiblingId, null, null);
+                null, "Child", "AQID", parentId, null, prevSiblingId, nextSiblingId, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(permissionService.requireEditAccess(userId, parentId)).thenReturn(parent);
@@ -1349,7 +1353,7 @@ class DocumentServiceTest {
 
         User user = User.builder().id(userId).passwordHash("$2a$12$hash").build();
         DocumentCreateRequest request = new DocumentCreateRequest(
-                null, "Root Doc", "AQID", null, null, prevSiblingId, nextSiblingId, null, null);
+                null, "Root Doc", "AQID", null, null, prevSiblingId, nextSiblingId, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findByIdAndDeletedAtIsNull(prevSiblingId))
@@ -1373,7 +1377,7 @@ class DocumentServiceTest {
 
         User user = User.builder().id(userId).passwordHash("$2a$12$hash").build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "Root Doc", "AQID", null, null, prevSiblingId, null, null, null);
+                new DocumentCreateRequest(null, "Root Doc", "AQID", null, null, prevSiblingId, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findByIdAndDeletedAtIsNull(prevSiblingId))
@@ -1394,7 +1398,7 @@ class DocumentServiceTest {
 
         User user = User.builder().id(userId).passwordHash("$2a$12$hash").build();
         DocumentCreateRequest request =
-                new DocumentCreateRequest(null, "Root Doc", "AQID", null, null, null, nextSiblingId, null, null);
+                new DocumentCreateRequest(null, "Root Doc", "AQID", null, null, null, nextSiblingId, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.findByIdAndDeletedAtIsNull(nextSiblingId))
@@ -1646,8 +1650,8 @@ class DocumentServiceTest {
 
         User user = User.builder().id(userId).passwordHash("$2a$12$hash").build();
         UUID explicitId = UUID.randomUUID();
-        DocumentCreateRequest request =
-                new DocumentCreateRequest(explicitId, "Retried Title", "eWFz", null, null, null, null, null, null);
+        DocumentCreateRequest request = new DocumentCreateRequest(
+                explicitId, "Retried Title", "eWFz", null, null, null, null, null, null, null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userDocumentOrderRepository.findMinOrderKeyByUserId(userId, explicitId))
@@ -2159,7 +2163,8 @@ class DocumentServiceTest {
 
         ApiException exception = assertThrows(
                 ApiException.class,
-                () -> documentService.update(viewerId, documentId, new DocumentUpdateRequest("New title", null, null)));
+                () -> documentService.update(
+                        viewerId, documentId, new DocumentUpdateRequest("New title", null, null, null)));
 
         assertEquals(ErrorCode.CONFLICT, exception.getErrorCode());
     }
@@ -2977,8 +2982,8 @@ class DocumentServiceTest {
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(accessGrantRepository.existsPositiveGrantByDocumentId(documentId)).thenReturn(true);
 
-        DocumentResponse response =
-                documentService.update(requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null));
+        DocumentResponse response = documentService.update(
+                requesterId, documentId, new DocumentUpdateRequest("Updated title", null, null, null));
 
         assertTrue(response.hasCollaborators());
     }
@@ -2998,7 +3003,8 @@ class DocumentServiceTest {
         // VARCHAR(255) invariant for every other caller instead of failing at the column.
         ApiException exception = assertThrows(
                 ApiException.class,
-                () -> documentService.update(requesterId, documentId, new DocumentUpdateRequest(tooLong, null, null)));
+                () -> documentService.update(
+                        requesterId, documentId, new DocumentUpdateRequest(tooLong, null, null, null)));
 
         assertEquals(ErrorCode.VALIDATION_FAILED, exception.getErrorCode());
         verify(documentRepository, never()).save(any(Document.class));
@@ -3017,7 +3023,7 @@ class DocumentServiceTest {
         String longest = "t".repeat(DocumentService.MAX_TITLE_LENGTH);
 
         DocumentResponse response =
-                documentService.update(requesterId, documentId, new DocumentUpdateRequest(longest, null, null));
+                documentService.update(requesterId, documentId, new DocumentUpdateRequest(longest, null, null, null));
 
         assertEquals(longest, response.title());
     }
@@ -3034,7 +3040,7 @@ class DocumentServiceTest {
 
         ApiException exception = assertThrows(
                 ApiException.class,
-                () -> documentService.updatePublic(docId, new DocumentUpdateRequest(tooLong, null, null)));
+                () -> documentService.updatePublic(docId, new DocumentUpdateRequest(tooLong, null, null, null)));
 
         assertEquals(ErrorCode.VALIDATION_FAILED, exception.getErrorCode());
         verify(documentRepository, never()).save(any());
@@ -3051,7 +3057,7 @@ class DocumentServiceTest {
         when(documentRepository.countPublicChildrenByParentIds(any())).thenReturn(List.of());
 
         DocumentResponse response =
-                documentService.updatePublic(docId, new DocumentUpdateRequest("Guest edit", null, null));
+                documentService.updatePublic(docId, new DocumentUpdateRequest("Guest edit", null, null, null));
 
         assertEquals("Guest edit", response.title());
     }
@@ -3067,11 +3073,11 @@ class DocumentServiceTest {
         when(documentRepository.countPublicChildrenByParentIds(any())).thenReturn(List.of());
 
         // Re-saving the current title must not rebuild the body vector...
-        documentService.updatePublic(docId, new DocumentUpdateRequest("Shared doc", null, null));
+        documentService.updatePublic(docId, new DocumentUpdateRequest("Shared doc", null, null, null));
         verify(eventPublisher, never()).publishEvent(any(DocumentSearchTitleChangedEvent.class));
 
         // ...but a guest rename has to reach the projection before the crawl does.
-        documentService.updatePublic(docId, new DocumentUpdateRequest("Guest rename", null, null));
+        documentService.updatePublic(docId, new DocumentUpdateRequest("Guest rename", null, null, null));
         verify(eventPublisher).publishEvent(any(DocumentSearchTitleChangedEvent.class));
     }
 
@@ -3085,7 +3091,7 @@ class DocumentServiceTest {
 
         ApiException ex = assertThrows(
                 ApiException.class,
-                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null)));
+                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null, null)));
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
     }
 
@@ -3099,7 +3105,7 @@ class DocumentServiceTest {
 
         ApiException ex = assertThrows(
                 ApiException.class,
-                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null)));
+                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null, null)));
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
     }
 
@@ -3113,7 +3119,7 @@ class DocumentServiceTest {
 
         ApiException ex = assertThrows(
                 ApiException.class,
-                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null)));
+                () -> documentService.updatePublic(docId, new DocumentUpdateRequest("Nope", null, null, null)));
         assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
     }
 
@@ -3198,7 +3204,7 @@ class DocumentServiceTest {
         documentService.create(
                 userId,
                 new com.nextdocs.api.document.dto.request.DocumentCreateRequest(
-                        null, "Standalone", null, null, null, null, null, null, null));
+                        null, "Standalone", null, null, null, null, null, null, null, null));
 
         verify(workspaceService).requireWorkspaceForStandaloneCreate(userId);
         verify(workspaceService, never()).requireWorkspace(any());

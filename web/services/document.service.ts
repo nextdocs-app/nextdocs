@@ -10,8 +10,10 @@ import type {
   DocumentIcon,
   DocumentMeta,
   DocumentLoadResult,
+  DocumentPageWidth,
   StoredDocument,
 } from '@/types/document.types';
+import { sanitizeDocumentPageWidth } from '@/lib/document-width.util';
 import type { TreeNode, TreeNodePage, MoveDocumentRequest } from '@/types/tree.types';
 import { getApiBaseUrl } from '@/lib/api-url.util';
 import { clearLocalDocumentParent, setLocalDocumentParents } from '@/lib/local-tree.util';
@@ -73,6 +75,7 @@ interface ApiDocument {
   title: string;
   icon?: ApiDocumentIcon | null;
   cover?: ApiDocumentCover | null;
+  pageWidth?: DocumentPageWidth | null;
   parentId?: string | null;
   orderKey?: string | null;
   hasChildren?: boolean;
@@ -441,6 +444,7 @@ class DocumentService {
         ...storedDoc.meta,
         icon: sanitizeDocumentIcon(storedDoc.meta.icon),
         cover: sanitizeDocumentCover(storedDoc.meta.cover),
+        pageWidth: sanitizeDocumentPageWidth(storedDoc.meta.pageWidth),
       },
       origin: storedDoc.origin,
     };
@@ -1223,7 +1227,8 @@ class DocumentService {
     parentId?: string | null,
     prevSiblingId?: string | null,
     nextSiblingId?: string | null,
-    spaceId?: string | null
+    spaceId?: string | null,
+    pageWidth?: DocumentPageWidth
   ): Promise<{ id: string; ydoc: Y.Doc; meta: DocumentMeta }> {
     const documentYDoc = ydoc ?? createYjsDoc();
     const payload = {
@@ -1234,6 +1239,7 @@ class DocumentService {
       prevSiblingId: prevSiblingId ?? null,
       nextSiblingId: nextSiblingId ?? null,
       spaceId: spaceId ?? null,
+      ...(pageWidth !== undefined ? { pageWidth } : {}),
     };
 
     const body = await this.fetchApi<ApiDocument>('/api/v1/documents', {
@@ -1284,7 +1290,11 @@ class DocumentService {
    */
   public async updateCloudIconCover(
     id: string,
-    patch: { icon?: IconRequestPayload; cover?: CoverRequestPayload },
+    patch: {
+      icon?: IconRequestPayload;
+      cover?: CoverRequestPayload;
+      pageWidth?: DocumentPageWidth;
+    },
     accessToken: string
   ): Promise<void> {
     await this.fetchApi<ApiDocument>(`/api/v1/documents/${encodeURIComponent(id)}`, {
@@ -1297,7 +1307,11 @@ class DocumentService {
   /** Guest-side twin of {@link updateCloudIconCover}; needs an edit-level share link. */
   public async updatePublicIconCover(
     id: string,
-    patch: { icon?: IconRequestPayload; cover?: CoverRequestPayload }
+    patch: {
+      icon?: IconRequestPayload;
+      cover?: CoverRequestPayload;
+      pageWidth?: DocumentPageWidth;
+    }
   ): Promise<void> {
     await this.fetchApi<ApiDocument>(`/api/v1/documents/${encodeURIComponent(id)}/public`, {
       method: 'PATCH',
@@ -1439,6 +1453,7 @@ class DocumentService {
       // "no icon" rather than reach an `<img src>` or a CSS mask URL.
       icon: sanitizeDocumentIcon(doc.icon),
       cover: sanitizeDocumentCover(doc.cover),
+      pageWidth: sanitizeDocumentPageWidth(doc.pageWidth),
       createdAt: doc.createdAt,
       updatedAt: doc.updatedAt,
       deletedAt: doc.deletedAt ?? undefined,

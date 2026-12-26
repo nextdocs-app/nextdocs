@@ -22,9 +22,11 @@ import com.nextdocs.api.document.dto.request.DocumentUpdateRequest;
 import com.nextdocs.api.document.dto.response.DocumentCoverResponse;
 import com.nextdocs.api.document.dto.response.DocumentIconResponse;
 import com.nextdocs.api.document.dto.response.DocumentResponse;
+import com.nextdocs.api.document.dto.response.DocumentResponses;
 import com.nextdocs.api.document.entity.Document;
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
 import com.nextdocs.api.document.entity.DocumentCoverType;
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.document.repository.AccessGrantRepository;
 import com.nextdocs.api.document.repository.DocumentRepository;
 import com.nextdocs.api.document.repository.UserDocumentOrderRepository;
@@ -159,7 +161,8 @@ class DocumentServiceIconCoverTest {
                 null,
                 null,
                 new PageIconRequest("emoji", "📝"),
-                new DocumentCoverRequest("link", "https://example.com/c.png", 0.25));
+                new DocumentCoverRequest("link", "https://example.com/c.png", 0.25),
+                null);
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(documentRepository.saveAndFlush(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -188,7 +191,7 @@ class DocumentServiceIconCoverTest {
         when(userDocumentOrderRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         DocumentService.CreateDocumentResult result = documentService.create(
-                userId, new DocumentCreateRequest(null, "Doc", "AQID", null, null, null, null, null, null));
+                userId, new DocumentCreateRequest(null, "Doc", "AQID", null, null, null, null, null, null, null));
 
         ArgumentCaptor<byte[]> state = ArgumentCaptor.forClass(byte[].class);
         verify(yhubClient)
@@ -204,7 +207,7 @@ class DocumentServiceIconCoverTest {
         when(userDocumentOrderRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         documentService.create(
-                userId, new DocumentCreateRequest(null, "Doc", "AAA=", null, null, null, null, null, null));
+                userId, new DocumentCreateRequest(null, "Doc", "AAA=", null, null, null, null, null, null, null));
 
         // A Yjs v1 update for an empty document is two bytes; the first socket
         // connection creates that room, so creation does not depend on Yhub.
@@ -222,7 +225,8 @@ class DocumentServiceIconCoverTest {
         ApiException error = assertThrows(
                 ApiException.class,
                 () -> documentService.create(
-                        userId, new DocumentCreateRequest(null, "Doc", "AQID", null, null, null, null, null, null)));
+                        userId,
+                        new DocumentCreateRequest(null, "Doc", "AQID", null, null, null, null, null, null, null)));
 
         assertEquals(ErrorCode.SERVICE_UNAVAILABLE, error.getErrorCode());
     }
@@ -232,7 +236,16 @@ class DocumentServiceIconCoverTest {
         UUID userId = UUID.randomUUID();
         when(userRepository.findById(userId)).thenReturn(Optional.of(owner(userId)));
         DocumentCreateRequest request = new DocumentCreateRequest(
-                null, "Doc", "AQID", null, null, null, null, new PageIconRequest("builtin", "no-such-icon"), null);
+                null,
+                "Doc",
+                "AQID",
+                null,
+                null,
+                null,
+                null,
+                new PageIconRequest("builtin", "no-such-icon"),
+                null,
+                null);
 
         ApiException ex = assertThrows(ApiException.class, () -> documentService.create(userId, request));
 
@@ -259,7 +272,8 @@ class DocumentServiceIconCoverTest {
                 new DocumentUpdateRequest(
                         null,
                         new PageIconRequest("BUILTIN", "add-circle-bold"),
-                        new DocumentCoverRequest(null, null, null)));
+                        new DocumentCoverRequest(null, null, null),
+                        null));
 
         assertEquals(new DocumentIconResponse("builtin", "add-circle-bold"), response.icon());
         assertNull(response.cover());
@@ -280,7 +294,7 @@ class DocumentServiceIconCoverTest {
                         userId,
                         documentId,
                         new DocumentUpdateRequest(
-                                null, null, new DocumentCoverRequest("LINK", "http://example.com/c.png", null))));
+                                null, null, new DocumentCoverRequest("LINK", "http://example.com/c.png", null), null)));
 
         assertEquals(ErrorCode.VALIDATION_FAILED, ex.getErrorCode());
         verify(documentRepository, never()).save(any(Document.class));
@@ -299,7 +313,7 @@ class DocumentServiceIconCoverTest {
         when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         DocumentResponse response =
-                documentService.update(userId, documentId, new DocumentUpdateRequest("Renamed", null, null));
+                documentService.update(userId, documentId, new DocumentUpdateRequest("Renamed", null, null, null));
 
         assertEquals("Renamed", response.title());
         assertEquals(new DocumentIconResponse("emoji", "📝"), response.icon());
@@ -319,10 +333,106 @@ class DocumentServiceIconCoverTest {
                 new DocumentUpdateRequest(
                         null,
                         new PageIconRequest("EMOJI", "🚀"),
-                        new DocumentCoverRequest("LINK", "https://example.com/c.gif", null)));
+                        new DocumentCoverRequest("LINK", "https://example.com/c.gif", null),
+                        null));
 
         assertEquals(new DocumentIconResponse("emoji", "🚀"), response.icon());
         assertEquals(new DocumentCoverResponse("link", "https://example.com/c.gif", 0.5), response.cover());
+    }
+
+    @Test
+    void create_defaultsPageWidthToDefaultAndHonorsExplicitValue() {
+        UUID userId = UUID.randomUUID();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(owner(userId)));
+        when(documentRepository.saveAndFlush(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userDocumentOrderRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DocumentService.CreateDocumentResult defaultResult = documentService.create(
+                userId, new DocumentCreateRequest(null, "Doc", "AQID", null, null, null, null, null, null, null));
+        DocumentService.CreateDocumentResult wideResult = documentService.create(
+                userId,
+                new DocumentCreateRequest(
+                        null, "Wide Doc", "AQID", null, null, null, null, null, null, DocumentPageWidth.WIDE));
+
+        assertEquals(DocumentPageWidth.DEFAULT, defaultResult.document().pageWidth());
+        assertEquals(DocumentPageWidth.WIDE, wideResult.document().pageWidth());
+    }
+
+    @Test
+    void update_pageWidth_updatesWithoutSearchEventAndPreservesWhenOmitted() {
+        UUID userId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        Document document = activeDoc(userId, documentId);
+
+        when(documentRepository.findById(documentId)).thenReturn(Optional.of(document));
+        when(permissionService.resolveAccess(userId, documentId)).thenReturn(DocumentAccessLevel.EDIT);
+        when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DocumentResponse widened = documentService.update(
+                userId, documentId, new DocumentUpdateRequest(null, null, null, DocumentPageWidth.FULL));
+        assertEquals(DocumentPageWidth.FULL, widened.pageWidth());
+        verify(eventPublisher, never())
+                .publishEvent(org.mockito.ArgumentMatchers.any(
+                        com.nextdocs.api.search.event.DocumentSearchTitleChangedEvent.class));
+
+        DocumentResponse renamed =
+                documentService.update(userId, documentId, new DocumentUpdateRequest("Renamed", null, null, null));
+        assertEquals(DocumentPageWidth.FULL, renamed.pageWidth());
+    }
+
+    @Test
+    void updatePublic_pageWidth_appliesWhenEditAllowed() {
+        UUID documentId = UUID.randomUUID();
+        Document document = activeDoc(UUID.randomUUID(), documentId);
+
+        when(documentRepository.findByIdAndDeletedAtIsNull(documentId)).thenReturn(Optional.of(document));
+        when(permissionService.resolvePublicAccess(documentId)).thenReturn(DocumentAccessLevel.EDIT);
+        when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DocumentResponse response = documentService.updatePublic(
+                documentId, new DocumentUpdateRequest(null, null, null, DocumentPageWidth.WIDE));
+
+        assertEquals(DocumentPageWidth.WIDE, response.pageWidth());
+    }
+
+    @Test
+    void update_pageWidth_rejectsViewerAndTrashedDocument() {
+        UUID userId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        Document active = activeDoc(userId, documentId);
+        when(documentRepository.findById(documentId)).thenReturn(Optional.of(active));
+        when(permissionService.resolveAccess(userId, documentId)).thenReturn(DocumentAccessLevel.VIEW);
+
+        ApiException forbidden = assertThrows(
+                ApiException.class,
+                () -> documentService.update(
+                        userId, documentId, new DocumentUpdateRequest(null, null, null, DocumentPageWidth.WIDE)));
+        assertEquals(ErrorCode.FORBIDDEN, forbidden.getErrorCode());
+
+        Document trashed = activeDoc(userId, documentId);
+        trashed.setDeletedAt(java.time.OffsetDateTime.now());
+        when(documentRepository.findById(documentId)).thenReturn(Optional.of(trashed));
+        when(permissionService.resolveTrashAccess(userId, documentId)).thenReturn(DocumentAccessLevel.OWNER);
+
+        ApiException conflict = assertThrows(
+                ApiException.class,
+                () -> documentService.update(
+                        userId, documentId, new DocumentUpdateRequest(null, null, null, DocumentPageWidth.WIDE)));
+        assertEquals(ErrorCode.CONFLICT, conflict.getErrorCode());
+    }
+
+    @Test
+    void documentResponses_forwardPageWidth() {
+        Document document = activeDoc(UUID.randomUUID(), UUID.randomUUID());
+        document.setPageWidth(DocumentPageWidth.FULL);
+
+        DocumentResponse listItem =
+                DocumentResponses.of(document, null, "a0", false, false, DocumentAccessLevel.OWNER, null, null);
+        DocumentResponse sharedItem =
+                DocumentResponses.shared(document, null, "a0", false, false, DocumentAccessLevel.EDIT, null, false);
+
+        assertEquals(DocumentPageWidth.FULL, listItem.pageWidth());
+        assertEquals(DocumentPageWidth.FULL, sharedItem.pageWidth());
     }
 
     private static User owner(UUID userId) {

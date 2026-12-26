@@ -18,7 +18,9 @@ import { setYDoc } from '@/stores/document/ydoc-holder';
 import { useAuth } from '@/hooks/useAuth.hook';
 import { useCloudBackoff } from '@/hooks/useCloudBackoff.hook';
 import { useDocumentIconCover } from '@/hooks/useDocumentIconCover.hook';
+import { useDocumentPageWidth } from '@/hooks/useDocumentPageWidth.hook';
 import { useDocumentYjsMetaSync } from '@/hooks/useDocumentYjsMetaSync.hook';
+import type { DocumentPageWidth } from '@/types/document.types';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus.hook';
 import { backoffMsFor, isConnectivityError } from '@/lib/cloud-connectivity.util';
 import {
@@ -318,6 +320,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
   // value is applied instead of mistaken for our own echo.
   const lastLocalIconRef = useRef<string | null | undefined>(undefined);
   const lastLocalCoverRef = useRef<string | null | undefined>(undefined);
+  const lastLocalPageWidthRef = useRef<DocumentPageWidth | null>(null);
   const resolvedDocumentIdRef = useRef(resolvedDocumentId);
   const {
     isInBackoff: isCloudReadInBackoff,
@@ -546,6 +549,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
       setErrorState(null);
       setLocalYDoc(null);
       ydocRef.current = null;
+      lastLocalPageWidthRef.current = null;
       setResolvedDocumentId(id);
       lastLoadContextKeyRef.current = null;
       const initialLevel = readCachedDocumentAccessLevel(id) ?? (isSharedDocument ? 'VIEW' : null);
@@ -889,6 +893,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     // Clear stale ydoc immediately so the editor shows loading state
     setLocalYDoc(null);
     ydocRef.current = null;
+    lastLocalPageWidthRef.current = null;
     setResolvedDocumentId(id);
     dispatch(clearDocument());
     loadDoc();
@@ -1776,6 +1781,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
       lastLocalTitleRef,
       lastLocalIconRef,
       lastLocalCoverRef,
+      lastLocalPageWidthRef,
       resolvedDocumentIdRef,
     },
   });
@@ -1883,6 +1889,26 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     lastLocalCoverRef,
   });
 
+  // Page width writes keep their own sequence and field-only rollback so a
+  // width click never suppresses a title rollback or reverts remote metadata.
+  const { updatePageWidth } = useDocumentPageWidth({
+    dispatch,
+    resolvedDocumentId,
+    resolvedDocumentIdRef,
+    isAuthenticated,
+    accessToken,
+    isOnline,
+    isSharedDocument,
+    isCloudMetadataInBackoff,
+    clearCloudMetadataBackoff,
+    triggerCloudMetadataBackoff,
+    refreshSession: refresh,
+    metaRef,
+    ydocRef,
+    accessLevelRef,
+    lastLocalPageWidthRef,
+  });
+
   return {
     documentId: resolvedDocumentId,
     ydoc,
@@ -1912,6 +1938,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     updateMeta,
     updateIcon,
     updateCover,
+    updatePageWidth,
     restore,
   };
 }

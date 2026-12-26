@@ -8,6 +8,7 @@ import {
   YJS_META_COVER_KEY,
   YJS_META_ICON_KEY,
   YJS_META_MAP_KEY,
+  YJS_META_PAGE_WIDTH_KEY,
   YJS_META_TITLE_KEY,
 } from '@/lib/document-meta-sync.util';
 import { getYjsStringMap } from '@/lib/yjs.util';
@@ -70,6 +71,7 @@ function setup(options: {
     lastLocalTitleRef: { current: null },
     lastLocalIconRef: { current: undefined },
     lastLocalCoverRef: { current: undefined },
+    lastLocalPageWidthRef: { current: null },
     resolvedDocumentIdRef: { current: documentId },
     ...options.refs,
   };
@@ -222,6 +224,44 @@ describe('useDocumentYjsMetaSync observer', () => {
 
     expect(metaAction(dispatch)).toBeUndefined();
     expect(dispatchDocumentMetaUpdated).not.toHaveBeenCalled();
+  });
+
+  it('never seeds pageWidth into Yjs so an offline stale value cannot race the room', () => {
+    const { ydoc } = setup({
+      meta: baseMeta({ pageWidth: 'DEFAULT' }),
+    });
+
+    expect(metaMapOf(ydoc).has(YJS_META_PAGE_WIDTH_KEY)).toBe(false);
+  });
+
+  it('applies valid remote pageWidth updates and ignores echoes and invalid values', () => {
+    const { ydoc, dispatch, refs } = setup({
+      meta: baseMeta({ pageWidth: 'DEFAULT' }),
+    });
+
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'GIANT');
+    });
+    expect(metaAction(dispatch)).toBeUndefined();
+
+    // Own local echo is ignored.
+    refs.lastLocalPageWidthRef.current = 'WIDE';
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'WIDE');
+    });
+    expect(metaAction(dispatch)).toBeUndefined();
+
+    // Remote change wins and clears the echo guard.
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+    });
+    const action = metaAction(dispatch);
+    expect(action?.payload).toMatchObject({ pageWidth: 'FULL', updatedAt: expect.any(String) });
+    expect(refs.lastLocalPageWidthRef.current).toBeNull();
+    expect(dispatchDocumentMetaUpdated).toHaveBeenCalledWith(
+      documentId,
+      expect.objectContaining({ pageWidth: 'FULL' })
+    );
   });
 
   it('stops observing once the document is unmounted', () => {

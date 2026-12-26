@@ -5,6 +5,7 @@ import {
   incrementPendingSyncEdits,
   clearPendingSyncEdits,
   readPendingIconCoverPatch,
+  readPendingPageWidthQueuedAt,
   mergePendingIconCoverPatch,
   clearPendingIconCoverPatch,
   readPendingMetaPatch,
@@ -196,6 +197,67 @@ describe('offline-sync.util', () => {
       expect(readPendingIconCoverPatch(documentId)).toEqual({
         icon: { type: 'emoji', value: '❌' },
       });
+    });
+
+    it('merges and clears pageWidth without leaking its timestamp into the PATCH body', () => {
+      mergePendingIconCoverPatch(documentId, { icon: { type: 'emoji', value: '📝' } });
+      mergePendingIconCoverPatch(documentId, { pageWidth: 'WIDE' });
+
+      expect(readPendingIconCoverPatch(documentId)).toEqual({
+        icon: { type: 'emoji', value: '📝' },
+        pageWidth: 'WIDE',
+      });
+      expect(readPendingPageWidthQueuedAt(documentId)).toBeGreaterThan(0);
+
+      // Clearing only pageWidth keeps icon queued and removes the timestamp key.
+      expect(clearPendingIconCoverPatch(documentId, { pageWidth: 'WIDE' })).toBe(false);
+      expect(readPendingIconCoverPatch(documentId)).toEqual({
+        icon: { type: 'emoji', value: '📝' },
+      });
+      expect(readPendingPageWidthQueuedAt(documentId)).toBe(0);
+
+      // Clearing the last field returns true so the marker can be acknowledged.
+      expect(clearPendingIconCoverPatch(documentId, { icon: { type: 'emoji', value: '📝' } })).toBe(
+        true
+      );
+      expect(readPendingIconCoverPatch(documentId)).toBeNull();
+    });
+
+    it('drops invalid pageWidth values on read and keeps pageWidth out of the title queue', () => {
+      window.localStorage.setItem(
+        `nextdocs:pending-icon-cover:${documentId}`,
+        JSON.stringify({ pageWidth: 'GIANT' })
+      );
+      expect(readPendingIconCoverPatch(documentId)).toBeNull();
+
+      mergePendingIconCoverPatch(documentId, { pageWidth: 'FULL' });
+      expect(readPendingMetaPatch('user-a', documentId)).toBeNull();
+    });
+
+    it('drops any stale pageWidth timestamp if storing the new timestamp fails', () => {
+      mergePendingIconCoverPatch(documentId, { pageWidth: 'WIDE' });
+      expect(readPendingPageWidthQueuedAt(documentId)).toBeGreaterThan(0);
+
+      const originalSetItem = Storage.prototype.setItem;
+      const quotaSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string
+      ) {
+        if (key === `nextdocs:pending-page-width-at:${documentId}`) {
+          throw new Error('QuotaExceededError');
+        }
+        originalSetItem.call(this, key, value);
+      });
+
+      try {
+        mergePendingIconCoverPatch(documentId, { pageWidth: 'FULL' });
+      } finally {
+        quotaSpy.mockRestore();
+      }
+
+      expect(readPendingIconCoverPatch(documentId)).toEqual({ pageWidth: 'FULL' });
+      expect(readPendingPageWidthQueuedAt(documentId)).toBe(0);
     });
   });
 

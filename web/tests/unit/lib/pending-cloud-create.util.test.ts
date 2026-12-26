@@ -202,6 +202,41 @@ describe('pending cloud creates', () => {
     expect(documentService.emitCloudDocumentsChanged).toHaveBeenCalled();
   });
 
+  it('forwards a non-default pageWidth when creating an offline document', async () => {
+    const entry = {
+      id: 'doc-1',
+      userId: 'user-1',
+      parentId: null,
+      queuedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const wideDocument = {
+      ...localDocument,
+      meta: { ...localDocument.meta, pageWidth: 'WIDE' as const },
+    };
+    queuePendingCloudCreate(entry);
+    loadDocument.mockResolvedValue(wideDocument);
+    createCloudDocument.mockResolvedValue({
+      id: 'doc-1',
+      ydoc: wideDocument.ydoc,
+      meta: wideDocument.meta,
+    });
+    saveDocument.mockResolvedValue(undefined);
+
+    await expect(flushPendingCloudCreate('token', entry)).resolves.toBe('created');
+
+    expect(createCloudDocument).toHaveBeenCalledWith(
+      'token',
+      'doc-1',
+      'Offline draft',
+      wideDocument.ydoc,
+      null,
+      null,
+      null,
+      null,
+      'WIDE'
+    );
+  });
+
   it('keeps the entry when the create fails with a connectivity error', async () => {
     const entry = {
       id: 'doc-1',

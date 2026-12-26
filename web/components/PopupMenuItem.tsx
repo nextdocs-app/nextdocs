@@ -14,7 +14,21 @@ type PopupMenuItemProps = {
 const baseClassName =
   'w-full rounded-sm px-2 py-1.5 text-left text-[14px] transition-colors flex items-center gap-2';
 
-const iconSlotClassName = 'inline-flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center';
+export const POPUP_MENU_ICON_SLOT_CLASS_NAME =
+  'inline-flex h-[18px] w-[18px] flex-shrink-0 items-center justify-center';
+
+export function popupMenuItemClassName(
+  theme: 'dark' | 'light',
+  options?: { disabled?: boolean; active?: boolean; className?: string }
+): string {
+  const hoverClassName = theme === 'dark' ? 'hover:bg-white/10' : 'hover:bg-foreground/[0.07]';
+  const activeClassName = theme === 'dark' ? 'bg-white/10' : 'bg-foreground/[0.07]';
+  const stateClassName = options?.disabled
+    ? 'cursor-not-allowed opacity-50'
+    : `cursor-pointer ${options?.active ? activeClassName : ''} ${hoverClassName}`;
+
+  return `${baseClassName} ${stateClassName} ${options?.className ?? ''}`;
+}
 
 export function PopupMenuItem({
   icon,
@@ -26,8 +40,6 @@ export function PopupMenuItem({
   disabled = false,
   title,
 }: PopupMenuItemProps) {
-  const hoverClassName = theme === 'dark' ? 'hover:bg-white/10' : 'hover:bg-foreground/[0.07]';
-
   return (
     <button
       type="button"
@@ -35,11 +47,9 @@ export function PopupMenuItem({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`${baseClassName} ${
-        disabled ? 'cursor-not-allowed opacity-50' : `cursor-pointer ${hoverClassName}`
-      } ${className ?? ''}`}
+      className={popupMenuItemClassName(theme, { disabled, className })}
     >
-      <span className={iconSlotClassName}>{icon}</span>
+      <span className={POPUP_MENU_ICON_SLOT_CLASS_NAME}>{icon}</span>
       {children}
     </button>
   );

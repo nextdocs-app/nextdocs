@@ -251,7 +251,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         >
           {/*
             No global max-w here: each route centers its own column
-            (DocumentPageHeader + EditorContent both use max-w-4xl with the
+            (DocumentPageHeader + EditorContent both use .nd-doc-column with the
             same px, so header and editor stay aligned). A shell-level wrapper
             would double-constrain the cover banner, which must bleed full width.
           */}
