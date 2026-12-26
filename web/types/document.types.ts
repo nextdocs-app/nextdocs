@@ -34,6 +34,7 @@ export type {
   DocumentIconType,
   DocumentCover,
   DocumentCoverType,
+  DocumentPageWidth,
 } from '@/../../realtime/src/types/blocks';
 
 // Format we use when storing documents in IndexedDB

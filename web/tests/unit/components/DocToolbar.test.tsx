@@ -822,9 +822,187 @@ describe('DocToolbar document actions menu', () => {
     const menu = screen.getByRole('menu', { name: 'Document actions' });
     expect(menu).toBeInTheDocument();
     expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    expect(screen.queryByRole('menuitem', { name: 'Page width' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('menuitem', { name: /Version history/ }));
     expect(onVersionHistoryToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu', { name: 'Document actions' })).not.toBeInTheDocument();
+  });
+
+  it('opens a Page width submenu to the left and keeps menus open on selection', async () => {
+    const user = userEvent.setup();
+    const onPageWidthChange = jest.fn();
+
+    renderWithStore(
+      <DocToolbar
+        documentId="doc-page-width"
+        isShareEnabled={false}
+        isOffline={false}
+        pageWidth="DEFAULT"
+        canEditPageWidth
+        onPageWidthChange={onPageWidthChange}
+        canViewVersionHistory
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'More document actions' }));
+
+    const widthItem = screen.getByRole('menuitem', { name: 'Page width' });
+    expect(widthItem).toHaveAttribute('aria-haspopup', 'menu');
+    expect(widthItem).toHaveAttribute('aria-expanded', 'false');
+    expect(widthItem.parentElement).toHaveClass('hidden', 'lg:block');
+    expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
+
+    await user.click(widthItem);
+
+    expect(widthItem).toHaveAttribute('aria-expanded', 'true');
+    const submenu = screen.getByRole('menu', { name: 'Page width' });
+    expect(submenu).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(3);
+    expect(screen.getByRole('menuitemradio', { name: 'Default' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+
+    await user.click(screen.getByRole('menuitemradio', { name: 'Wide' }));
+
+    expect(onPageWidthChange).toHaveBeenCalledWith('WIDE');
+    expect(screen.getByRole('menu', { name: 'Document actions' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: 'Page width' })).toBeInTheDocument();
+
+    // First Escape closes only the submenu and returns focus to Page width.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: 'Document actions' })).toBeInTheDocument();
+    expect(widthItem).toHaveFocus();
+
+    // ArrowLeft opens the submenu on the checked option; ArrowDown/Home/End move focus.
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('menuitemradio', { name: 'Default' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitemradio', { name: 'Wide' })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(screen.getByRole('menuitemradio', { name: 'Full' })).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('menuitemradio', { name: 'Default' })).toHaveFocus();
+
+    // ArrowRight returns to the parent row.
+    await user.keyboard('{ArrowRight}');
+    expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
+    expect(widthItem).toHaveFocus();
+
+    // Second Escape closes the main menu.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: 'Document actions' })).not.toBeInTheDocument();
+  });
+
+  it('closes the Page width submenu when hovering Version history', async () => {
+    const user = userEvent.setup();
+
+    renderWithStore(
+      <DocToolbar
+        documentId="doc-page-width-hover"
+        isShareEnabled={false}
+        isOffline={false}
+        pageWidth="WIDE"
+        canEditPageWidth
+        onPageWidthChange={jest.fn()}
+        canViewVersionHistory
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'More document actions' }));
+    await user.hover(screen.getByRole('menuitem', { name: 'Page width' }));
+    expect(screen.getByRole('menu', { name: 'Page width' })).toBeInTheDocument();
+
+    await user.hover(screen.getByRole('menuitem', { name: /Version history/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('closes the Page width submenu when the viewport drops below lg', async () => {
+    const user = userEvent.setup();
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: jest.fn().mockImplementation((query: string) => ({
+        matches: query === '(min-width: 64rem)',
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          listeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          listeners.delete(listener);
+        },
+        dispatchEvent: jest.fn(),
+      })),
+    });
+
+    try {
+      renderWithStore(
+        <DocToolbar
+          documentId="doc-page-width-resize"
+          isShareEnabled={false}
+          isOffline={false}
+          pageWidth="DEFAULT"
+          canEditPageWidth
+          onPageWidthChange={jest.fn()}
+          canViewVersionHistory
+        />
+      );
+
+      await user.click(screen.getByRole('button', { name: 'More document actions' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Page width' }));
+      expect(screen.getByRole('menu', { name: 'Page width' })).toBeInTheDocument();
+
+      for (const listener of listeners) {
+        listener({ matches: false } as MediaQueryListEvent);
+      }
+
+      await waitFor(() => {
+        expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
+      });
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('menu', { name: 'Document actions' })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it('keeps the main menu open when pressing inside the submenu and closes both on outside press', async () => {
+    const user = userEvent.setup();
+
+    renderWithStore(
+      <DocToolbar
+        documentId="doc-page-width-dismiss"
+        isShareEnabled={false}
+        isOffline={false}
+        pageWidth="DEFAULT"
+        canEditPageWidth
+        onPageWidthChange={jest.fn()}
+        canViewVersionHistory
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'More document actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Page width' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Full' }));
+
+    expect(screen.getByRole('menu', { name: 'Document actions' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: 'Page width' })).toBeInTheDocument();
+
+    await user.click(document.body);
+
+    expect(screen.queryByRole('menu', { name: 'Page width' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menu', { name: 'Document actions' })).not.toBeInTheDocument();
   });
 

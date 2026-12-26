@@ -222,10 +222,14 @@ export interface DocumentCover {
   position: number;
 }
 
+/** Reading column width preset. Mirrors the API's `DocumentPageWidth`. */
+export type DocumentPageWidth = 'DEFAULT' | 'WIDE' | 'FULL';
+
 export interface DocumentMeta {
   title: string;
   icon?: DocumentIcon;
   cover?: DocumentCover;
+  pageWidth?: DocumentPageWidth;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;

@@ -1,7 +1,10 @@
 import type { CoverRequestPayload, IconRequestPayload } from '@/lib/document-icon.util';
+import { isDocumentPageWidth } from '@/lib/document-width.util';
+import type { DocumentPageWidth } from '@/types/document.types';
 
 const PENDING_SYNC_KEY_PREFIX = 'nextdocs:pending-sync:';
 const PENDING_ICON_COVER_KEY_PREFIX = 'nextdocs:pending-icon-cover:';
+const PENDING_PAGE_WIDTH_AT_KEY_PREFIX = 'nextdocs:pending-page-width-at:';
 const PENDING_META_KEY_PREFIX = 'nextdocs:pending-meta:';
 /**
  * Scope for work queued by an anonymous share-link session. Titles are queued per
@@ -21,6 +24,10 @@ function getStorageKey(documentId: string): string {
 
 function getIconCoverStorageKey(documentId: string): string {
   return `${PENDING_ICON_COVER_KEY_PREFIX}${documentId}`;
+}
+
+function getPageWidthQueuedAtStorageKey(documentId: string): string {
+  return `${PENDING_PAGE_WIDTH_AT_KEY_PREFIX}${documentId}`;
 }
 
 function notifyPendingSyncChanged(documentId: string, pendingEdits: number): void {
@@ -110,9 +117,25 @@ export function clearPendingSyncEdits(documentId: string): void {
 export interface PendingIconCoverPatch {
   icon?: IconRequestPayload;
   cover?: CoverRequestPayload;
+  pageWidth?: DocumentPageWidth;
 }
 
-/** Queued icon/cover patch for {@code documentId}, or null when there is none. */
+/** When the queued `pageWidth` was written (epoch ms), or 0 if none/unparseable. */
+export function readPendingPageWidthQueuedAt(documentId: string): number {
+  if (typeof window === 'undefined') {
+    return 0;
+  }
+
+  const raw = window.localStorage.getItem(getPageWidthQueuedAtStorageKey(documentId));
+  if (!raw) {
+    return 0;
+  }
+
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/** Queued icon/cover/pageWidth patch for {@code documentId}, or null when there is none. */
 export function readPendingIconCoverPatch(documentId: string): PendingIconCoverPatch | null {
   if (typeof window === 'undefined') {
     return null;
@@ -135,7 +158,7 @@ export function readPendingIconCoverPatch(documentId: string): PendingIconCoverP
     return null;
   }
 
-  const { icon, cover } = parsed as PendingIconCoverPatch;
+  const { icon, cover, pageWidth } = parsed as PendingIconCoverPatch;
   const patch: PendingIconCoverPatch = {};
   if (icon !== undefined) {
     patch.icon = icon;
@@ -143,16 +166,24 @@ export function readPendingIconCoverPatch(documentId: string): PendingIconCoverP
   if (cover !== undefined) {
     patch.cover = cover;
   }
-  return patch.icon === undefined && patch.cover === undefined ? null : patch;
+  if (isDocumentPageWidth(pageWidth)) {
+    patch.pageWidth = pageWidth;
+  }
+  return patch.icon === undefined && patch.cover === undefined && patch.pageWidth === undefined
+    ? null
+    : patch;
 }
 
 /**
  * Adds the keys present in {@code patch} to the queued patch, leaving the other
- * key alone so an icon edit and a later cover edit both survive one offline
+ * keys alone so icon, cover, and pageWidth edits all survive one offline
  * session. A repeated write of the same key replaces the earlier one.
  */
 export function mergePendingIconCoverPatch(documentId: string, patch: PendingIconCoverPatch): void {
-  if (typeof window === 'undefined' || (patch.icon === undefined && patch.cover === undefined)) {
+  if (
+    typeof window === 'undefined' ||
+    (patch.icon === undefined && patch.cover === undefined && patch.pageWidth === undefined)
+  ) {
     return;
   }
 
@@ -163,7 +194,21 @@ export function mergePendingIconCoverPatch(documentId: string, patch: PendingIco
   if (patch.cover !== undefined) {
     merged.cover = patch.cover;
   }
+  if (patch.pageWidth !== undefined) {
+    merged.pageWidth = patch.pageWidth;
+  }
   window.localStorage.setItem(getIconCoverStorageKey(documentId), JSON.stringify(merged));
+  if (patch.pageWidth !== undefined) {
+    // Write after the patch entry so a failed first write never orphans a
+    // timestamp. If storing the timestamp fails, drop any stale value so a
+    // direct PATCH compares against 0 instead of an older edit's time.
+    const pageWidthAtKey = getPageWidthQueuedAtStorageKey(documentId);
+    try {
+      window.localStorage.setItem(pageWidthAtKey, String(Date.now()));
+    } catch {
+      window.localStorage.removeItem(pageWidthAtKey);
+    }
+  }
 }
 
 /**
@@ -181,14 +226,17 @@ export function clearPendingIconCoverPatch(
   }
 
   const storageKey = getIconCoverStorageKey(documentId);
+  const pageWidthAtKey = getPageWidthQueuedAtStorageKey(documentId);
   if (patch === undefined) {
     const existed = window.localStorage.getItem(storageKey) !== null;
     window.localStorage.removeItem(storageKey);
+    window.localStorage.removeItem(pageWidthAtKey);
     return existed;
   }
 
   const queued = readPendingIconCoverPatch(documentId);
   if (!queued) {
+    window.localStorage.removeItem(pageWidthAtKey);
     return false;
   }
   if (patch.icon !== undefined && JSON.stringify(queued.icon) === JSON.stringify(patch.icon)) {
@@ -197,8 +245,13 @@ export function clearPendingIconCoverPatch(
   if (patch.cover !== undefined && JSON.stringify(queued.cover) === JSON.stringify(patch.cover)) {
     delete queued.cover;
   }
-  if (queued.icon === undefined && queued.cover === undefined) {
+  if (patch.pageWidth !== undefined && queued.pageWidth === patch.pageWidth) {
+    delete queued.pageWidth;
+    window.localStorage.removeItem(pageWidthAtKey);
+  }
+  if (queued.icon === undefined && queued.cover === undefined && queued.pageWidth === undefined) {
     window.localStorage.removeItem(storageKey);
+    window.localStorage.removeItem(pageWidthAtKey);
     return true;
   }
   window.localStorage.setItem(storageKey, JSON.stringify(queued));

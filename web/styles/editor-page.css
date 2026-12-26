@@ -14,6 +14,30 @@
     --nd-list-marker-padding-end: 10px;
   }
 
+  /* Shared reading column for DocumentPageHeader and EditorContent.
+     WIDE is the proportional midpoint between 56rem and 100%, softly capped at
+     85rem so it stays distinct on laptops without stretching prose on ultrawides. */
+  .nd-doc-column {
+    width: 100%;
+    max-width: 56rem;
+    margin-inline: auto;
+    transition: max-width 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .nd-doc-column[data-page-width='WIDE'] {
+    max-width: min(85rem, 56rem + (100% - 56rem) * 0.5);
+  }
+
+  .nd-doc-column[data-page-width='FULL'] {
+    max-width: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nd-doc-column {
+      transition: none;
+    }
+  }
+
   .document-title-input {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

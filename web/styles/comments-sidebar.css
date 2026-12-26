@@ -28,7 +28,7 @@
 
 /*
   position:fixed so the sidebar sits on the right edge of the viewport,
-  completely independent of AppShell's max-w-4xl mx-auto container.
+  completely independent of the editor's .nd-doc-column container.
 */
 .nd-comments-sidebar {
   position: fixed;
