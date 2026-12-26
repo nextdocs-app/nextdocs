@@ -48,7 +48,10 @@ public final class DocumentResponses {
                 purgeAt,
                 DocumentIconCoverMapper.toIconResponse(document),
                 DocumentIconCoverMapper.toCoverResponse(document),
-                spaceIdOf(document));
+                spaceIdOf(document),
+                null,
+                null,
+                document.getPageWidth());
     }
 
     /**
@@ -82,7 +85,8 @@ public final class DocumentResponses {
                 DocumentIconCoverMapper.toCoverResponse(document),
                 spaceId,
                 DocumentOrderSection.SHARED,
-                owner);
+                owner,
+                document.getPageWidth());
     }
 
     /**

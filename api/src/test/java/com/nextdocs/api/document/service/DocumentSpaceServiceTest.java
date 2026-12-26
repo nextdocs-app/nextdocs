@@ -167,7 +167,8 @@ class DocumentSpaceServiceTest {
                 .thenReturn(Optional.empty());
 
         DocumentService.CreateDocumentResult result = documentService.create(
-                userId, new DocumentCreateRequest(null, "Page", "AQID", null, space.getId(), null, null, null, null));
+                userId,
+                new DocumentCreateRequest(null, "Page", "AQID", null, space.getId(), null, null, null, null, null));
 
         ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
         verify(documentRepository).saveAndFlush(captor.capture());
@@ -202,7 +203,8 @@ class DocumentSpaceServiceTest {
 
         DocumentService.CreateDocumentResult result = documentService.create(
                 userId,
-                new DocumentCreateRequest(null, "Page", "AQID", null, space.getId(), prevSiblingId, null, null, null));
+                new DocumentCreateRequest(
+                        null, "Page", "AQID", null, space.getId(), prevSiblingId, null, null, null, null));
 
         // The space sibling positions the page in the shared order...
         assertThat(result.document().orderKey()).isNotNull().isGreaterThan("a5");
@@ -217,7 +219,7 @@ class DocumentSpaceServiceTest {
         assertThatThrownBy(() -> documentService.create(
                         userId,
                         new DocumentCreateRequest(
-                                null, "Page", "AQID", UUID.randomUUID(), space.getId(), null, null, null, null)))
+                                null, "Page", "AQID", UUID.randomUUID(), space.getId(), null, null, null, null, null)))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED));
         verify(spaceAccessService, never()).requireEdit(any(), any());
@@ -231,7 +233,8 @@ class DocumentSpaceServiceTest {
 
         assertThatThrownBy(() -> documentService.create(
                         userId,
-                        new DocumentCreateRequest(null, "Page", "AQID", null, space.getId(), null, null, null, null)))
+                        new DocumentCreateRequest(
+                                null, "Page", "AQID", null, space.getId(), null, null, null, null, null)))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
     }

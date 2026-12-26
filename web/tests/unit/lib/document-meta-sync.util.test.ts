@@ -5,11 +5,14 @@ import { DocumentServiceApiError } from '../../../services/document.service';
 import {
   determineMetaWriteRoute,
   mirrorIconCoverToYjs,
+  mirrorPageWidthToYjs,
   mirrorTitleToYjs,
   persistMetaWrite,
+  revertPageWidthInYjs,
   YJS_META_COVER_KEY,
   YJS_META_ICON_KEY,
   YJS_META_MAP_KEY,
+  YJS_META_PAGE_WIDTH_KEY,
   YJS_META_TITLE_KEY,
 } from '../../../lib/document-meta-sync.util';
 
@@ -272,5 +275,26 @@ describe('mirrorIconCoverToYjs', () => {
     expect(metaMap.has(YJS_META_COVER_KEY)).toBe(false);
     expect(iconGuard.current).toBeNull();
     expect(coverGuard.current).toBeNull();
+  });
+});
+
+describe('mirrorPageWidthToYjs', () => {
+  it('writes and reverts pageWidth while updating the echo guard', () => {
+    const ydoc = new Y.Doc();
+    const guard = { current: null as 'DEFAULT' | 'WIDE' | 'FULL' | null };
+    const metaMap = getYjsStringMap(ydoc, YJS_META_MAP_KEY);
+
+    mirrorPageWidthToYjs(ydoc, 'WIDE', guard);
+    expect(metaMap.get(YJS_META_PAGE_WIDTH_KEY)).toBe('WIDE');
+    expect(guard.current).toBe('WIDE');
+
+    revertPageWidthInYjs(ydoc, 'DEFAULT', guard);
+    expect(metaMap.get(YJS_META_PAGE_WIDTH_KEY)).toBe('DEFAULT');
+    expect(guard.current).toBe('DEFAULT');
+
+    // No-op writes do not latch the echo guard.
+    guard.current = null;
+    mirrorPageWidthToYjs(ydoc, 'DEFAULT', guard);
+    expect(guard.current).toBeNull();
   });
 });

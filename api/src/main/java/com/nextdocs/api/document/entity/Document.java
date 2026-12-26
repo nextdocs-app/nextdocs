@@ -64,6 +64,11 @@ public class Document {
     @Column(name = "cover_position")
     private Double coverPosition;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "page_width", nullable = false, length = 16)
+    @Builder.Default
+    private DocumentPageWidth pageWidth = DocumentPageWidth.DEFAULT;
+
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;
 

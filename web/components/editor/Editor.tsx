@@ -16,6 +16,7 @@ import { EditorContent } from './EditorContent';
 import { EditorErrorBoundary } from './EditorErrorBoundary';
 import { useAppDispatch } from '@/stores/hooks';
 import { addToast } from '@/stores/toasts/toasts.slice';
+import { sanitizeDocumentPageWidth } from '@/lib/document-width.util';
 
 export default function Editor({ documentId: fixedDocumentId }: { documentId?: string } = {}) {
   const params = useParams();
@@ -53,6 +54,7 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
     updateMeta,
     updateIcon,
     updateCover,
+    updatePageWidth,
     restore,
   } = useDocument(effectiveDocumentId, { isSharedDocument });
   const [showLoading, setShowLoading] = useState(false);
@@ -162,6 +164,13 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
     setVersionHistoryDocumentId(null);
   }
   const isVersionHistoryOpen = versionHistoryDocumentId === documentId;
+  // Only EDIT holders and owners may change a live document's saved page width.
+  const canEditPageWidth =
+    !isReadOnly &&
+    !isTrashedDocument &&
+    !isVersionHistoryOpen &&
+    (accessLevel === 'EDIT' || accessLevel === 'OWNER');
+  const pageWidth = sanitizeDocumentPageWidth(meta?.pageWidth);
   const isCommentsSidebarOpen =
     showCommentsButton && !isVersionHistoryOpen ? showCommentsSidebar : false;
 
@@ -295,6 +304,9 @@ export default function Editor({ documentId: fixedDocumentId }: { documentId?: s
         canManageSharing={canManageSharing}
         documentSpace={documentSpace}
         onRestore={handleRestore}
+        pageWidth={pageWidth}
+        canEditPageWidth={canEditPageWidth}
+        onPageWidthChange={updatePageWidth}
         showCommentsButton={showCommentsButton && !isVersionHistoryOpen}
         isCommentsSidebarOpen={isCommentsSidebarOpen}
         openCommentsCount={activeCommentStats.open}

@@ -263,13 +263,26 @@ export async function flushPendingCloudCreate(
   }
 
   try {
-    const created = await documentService.createCloudDocument(
-      accessToken,
-      entry.id,
-      local.meta.title || 'Untitled',
-      local.ydoc,
-      entry.parentId
-    );
+    const created =
+      local.meta.pageWidth && local.meta.pageWidth !== 'DEFAULT'
+        ? await documentService.createCloudDocument(
+            accessToken,
+            entry.id,
+            local.meta.title || 'Untitled',
+            local.ydoc,
+            entry.parentId,
+            null,
+            null,
+            null,
+            local.meta.pageWidth
+          )
+        : await documentService.createCloudDocument(
+            accessToken,
+            entry.id,
+            local.meta.title || 'Untitled',
+            local.ydoc,
+            entry.parentId
+          );
 
     if (documentService.getCurrentUserId() !== entry.userId) {
       // The account switched while the create was in flight; caching these

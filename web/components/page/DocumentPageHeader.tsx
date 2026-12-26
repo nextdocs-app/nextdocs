@@ -8,7 +8,7 @@ import { IconPickerPanel } from '@/components/page/IconPickerPanel';
 import { CoverPickerPanel } from '@/components/page/CoverPickerPanel';
 import { PICKER_PANEL_WIDTH } from '@/components/page/PickerShell';
 import { useAnchoredPanel } from '@/hooks/useAnchoredPanel.hook';
-import type { DocumentCover, DocumentIcon } from '@/types/document.types';
+import type { DocumentCover, DocumentIcon, DocumentPageWidth } from '@/types/document.types';
 
 const ACTION_BUTTON_CLASS_NAME = `
   inline-flex items-center gap-1.5 rounded-md px-2 py-1
@@ -23,6 +23,7 @@ export interface DocumentPageHeaderProps {
   title: string;
   icon?: DocumentIcon;
   cover?: DocumentCover;
+  pageWidth?: DocumentPageWidth;
   isReadOnly: boolean;
   /** Whether the reader may change the page icon/cover at all (EDIT or OWNER). */
   canEdit: boolean;
@@ -53,6 +54,7 @@ export function DocumentPageHeader({
   title,
   icon,
   cover,
+  pageWidth = 'DEFAULT',
   isReadOnly,
   canEdit,
   canUpload,
@@ -106,7 +108,7 @@ export function DocumentPageHeader({
         />
       )}
 
-      <div className="w-full max-w-4xl mx-auto px-2 sm:px-4">
+      <div className="nd-doc-column px-2 sm:px-4" data-page-width={pageWidth}>
         <div className="document-title-container group/title">
           {icon && (
             <div className={cover ? '-mt-10 mb-2 flex relative z-20' : 'mt-1 mb-1.5 flex'}>

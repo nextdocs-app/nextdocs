@@ -2,6 +2,7 @@ package com.nextdocs.api.document.dto.response;
 
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
 import com.nextdocs.api.document.entity.DocumentOrderSection;
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.workspace.dto.response.WorkspaceBrandingResponse;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.OffsetDateTime;
@@ -57,6 +58,8 @@ public record DocumentResponse(
 
         @Schema(description = "Cover image, null when the document has none")
         DocumentCoverResponse cover,
+
+        @Schema(description = "Reading column width preset") DocumentPageWidth pageWidth,
 
         @Schema(
                 description =
@@ -192,6 +195,45 @@ public record DocumentResponse(
             UUID spaceId,
             DocumentOrderSection section,
             Boolean owner) {
+        return withoutBranding(
+                id,
+                title,
+                parentId,
+                orderKey,
+                hasChildren,
+                hasCollaborators,
+                accessLevel,
+                createdAt,
+                updatedAt,
+                deletedAt,
+                purgeAt,
+                icon,
+                cover,
+                spaceId,
+                section,
+                owner,
+                DocumentPageWidth.DEFAULT);
+    }
+
+    /** As above, carrying the document's reading column width preset. */
+    public static DocumentResponse withoutBranding(
+            UUID id,
+            String title,
+            UUID parentId,
+            String orderKey,
+            boolean hasChildren,
+            boolean hasCollaborators,
+            DocumentAccessLevel accessLevel,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            OffsetDateTime deletedAt,
+            OffsetDateTime purgeAt,
+            DocumentIconResponse icon,
+            DocumentCoverResponse cover,
+            UUID spaceId,
+            DocumentOrderSection section,
+            Boolean owner,
+            DocumentPageWidth pageWidth) {
         return new DocumentResponse(
                 id,
                 title,
@@ -209,6 +251,7 @@ public record DocumentResponse(
                 purgeAt,
                 icon,
                 cover,
+                pageWidth != null ? pageWidth : DocumentPageWidth.DEFAULT,
                 null);
     }
 }

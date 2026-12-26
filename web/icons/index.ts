@@ -7,6 +7,7 @@ export { Login } from './Login';
 export { Logout } from './Logout';
 export { MoreHorizontal } from './MoreHorizontal';
 export { History } from './History';
+export { PageWidth } from './PageWidth';
 export { Trash } from './Trash';
 export { Restore } from './Restore';
 export { Hamburger } from './Hamburger';
