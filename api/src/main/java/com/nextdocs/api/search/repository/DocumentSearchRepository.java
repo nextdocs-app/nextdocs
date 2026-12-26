@@ -317,21 +317,29 @@ public class DocumentSearchRepository {
     }
 
     /**
-     * Bounds this transaction's search statements. {@code is_local = true} scopes the
-     * setting to the surrounding transaction, so it cannot leak through the pooled
-     * connection into an unrelated query.
+     * Throws {@link QueryTimeoutException} once the deadline has elapsed, before a
+     * caller commits to returning work that outlived the shared budget.
      */
-    public void applyStatementTimeout() {
-        setStatementTimeout(properties.getStatementTimeoutMs());
+    public void requireRemainingBudget(long deadline) {
+        remainingNanos(deadline);
     }
 
     /**
-     * Gives one statement only what is left of the request's search budget. The fixed
-     * timeout bounds a single statement; without this, a pass that starts just inside the
-     * budget could run to its own timeout and hold the request well past the deadline.
+     * Gives one statement only what is left of the request's search budget. {@code is_local = true}
+     * scopes the setting to the surrounding transaction, so it cannot leak through the pooled
+     * connection into an unrelated query. Throws {@link QueryTimeoutException} once the deadline
+     * has elapsed instead of clamping to 1 ms and launching more work past the budget.
      */
-    private void applyRemainingBudget(long deadline) {
-        setStatementTimeout((deadline - System.nanoTime()) / 1_000_000);
+    public void applyRemainingBudget(long deadline) {
+        setStatementTimeout(Math.max(1, remainingNanos(deadline) / 1_000_000));
+    }
+
+    private static long remainingNanos(long deadline) {
+        long remainingNs = deadline - System.nanoTime();
+        if (remainingNs <= 0) {
+            throw new QueryTimeoutException("Search exceeded its time budget.");
+        }
+        return remainingNs;
     }
 
     private void setStatementTimeout(long milliseconds) {
@@ -342,7 +350,11 @@ public class DocumentSearchRepository {
     }
 
     public List<SearchRow> search(UUID workspaceId, UUID userId, String query, String prefix, int limit, int offset) {
-        long deadline = expansionDeadline();
+        return search(workspaceId, userId, query, prefix, limit, offset, expansionDeadline());
+    }
+
+    public List<SearchRow> search(
+            UUID workspaceId, UUID userId, String query, String prefix, int limit, int offset, long deadline) {
         int window = limit + offset + RESOLVE_WINDOW_SLACK;
         while (true) {
             applyRemainingBudget(deadline);
