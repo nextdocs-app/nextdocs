@@ -1,8 +1,7 @@
 package com.nextdocs.api.search.repository;
 
 import com.nextdocs.api.search.config.SearchProperties;
-import com.nextdocs.api.search.service.SearchQueries;
-import com.nextdocs.api.search.service.TextSegments;
+import com.nextdocs.api.search.dto.request.SearchFilters;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -37,13 +36,16 @@ public class DocumentSearchRepository {
      * keeps a single meaning for the column.
      */
     static final String TITLE_UPSERT_SQL = "INSERT INTO document_search"
-            + " (document_id, content, truncated, source_produced_at, indexed_at, tsv)"
-            + " SELECT d.id, '', FALSE, NULL, NULL,"
-            + " setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
-            + " FROM documents d WHERE d.id = :documentId"
+            + " (document_id, content, truncated, source_produced_at, indexed_at, tsv, title_tsv)"
+            + " SELECT d.id, '', FALSE, NULL, NULL, tv.title_tsv, tv.title_tsv"
+            + " FROM documents d"
+            + " CROSS JOIN LATERAL ("
+            + " SELECT setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
+            + " AS title_tsv"
+            + " ) tv WHERE d.id = :documentId"
             + " ON CONFLICT (document_id) DO UPDATE"
-            // EXCLUDED.tsv is the title-only vector from the current documents.title.
-            + " SET tsv = EXCLUDED.tsv"
+            // EXCLUDED.tsv / EXCLUDED.title_tsv are built from the current documents.title.
+            + " SET title_tsv = EXCLUDED.title_tsv, tsv = EXCLUDED.tsv"
             + " || setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', document_search.content)), 'B')";
 
     /**
@@ -52,11 +54,17 @@ public class DocumentSearchRepository {
      * from overwriting a newer projection.
      */
     static final String CONTENT_UPSERT_SQL = "INSERT INTO document_search"
-            + " (document_id, content, truncated, source_produced_at, indexed_at, content_version, verified_at, tsv)"
+            + " (document_id, content, truncated, source_produced_at, indexed_at, content_version, verified_at, tsv,"
+            + " title_tsv)"
             + " SELECT d.id, :content, :truncated, LEAST(:producedAt, now()), :indexedAt, :indexedAt, now(),"
-            + " setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
-            + " || setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', :content)), 'B')"
-            + " FROM documents d WHERE d.id = :documentId FOR SHARE"
+            + " tv.title_tsv || setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', :content)), 'B'),"
+            + " tv.title_tsv"
+            + " FROM documents d"
+            + " CROSS JOIN LATERAL ("
+            + " SELECT setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
+            + " AS title_tsv"
+            // Lock only documents, not the lateral subquery, so a concurrent rename waits.
+            + " ) tv WHERE d.id = :documentId FOR SHARE OF d"
             + " ON CONFLICT (document_id) DO UPDATE"
             + " SET content = EXCLUDED.content, truncated = EXCLUDED.truncated,"
             + " source_produced_at = EXCLUDED.source_produced_at,"
@@ -66,8 +74,8 @@ public class DocumentSearchRepository {
             + " indexed_at = EXCLUDED.indexed_at, content_version = EXCLUDED.content_version,"
             // The crawl's own clock, not the document version: ageing this is how a lost
             // notification is found. An older retry must not claim a fresh verification,
-            // so this sits behind the same source_produced_at guard as the text.
-            + " verified_at = now(), tsv = EXCLUDED.tsv"
+            // so this sits behind the same source_produced_at guard as the text and tsv.
+            + " verified_at = now(), tsv = EXCLUDED.tsv, title_tsv = EXCLUDED.title_tsv"
             + " WHERE (document_search.source_produced_at IS NULL"
             + " OR EXCLUDED.source_produced_at >= document_search.source_produced_at)"
             // A crawl reads before it sends, so an older reindex can arrive after a newer
@@ -87,116 +95,28 @@ public class DocumentSearchRepository {
      * ordering guard stay untouched.
      */
     static final String CONTENT_VERSION_UPSERT_SQL = "INSERT INTO document_search"
-            + " (document_id, content, truncated, source_produced_at, indexed_at, content_version, verified_at, tsv)"
-            + " SELECT d.id, '', FALSE, NULL, NULL, LEAST(:version, now()), NULL,"
-            + " setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
-            + " FROM documents d WHERE d.id = :documentId"
+            + " (document_id, content, truncated, source_produced_at, indexed_at, content_version, verified_at, tsv,"
+            + " title_tsv)"
+            + " SELECT d.id, '', FALSE, NULL, NULL, LEAST(:version, now()), NULL, tv.title_tsv, tv.title_tsv"
+            + " FROM documents d"
+            + " CROSS JOIN LATERAL ("
+            + " SELECT setweight(to_tsvector(CAST(:language AS regconfig), unaccent('unaccent', d.title)), 'A')"
+            + " AS title_tsv"
+            + " ) tv WHERE d.id = :documentId"
             + " ON CONFLICT (document_id) DO UPDATE"
             + " SET content_version = GREATEST("
             + " COALESCE(document_search.content_version, EXCLUDED.content_version),"
             + " EXCLUDED.content_version)";
 
     /**
-     * Ranking runs before headlines: computing {@code ts_headline} for every match and
-     * discarding all but a page would cost far more than the page itself.
-     *
-     * <p>Access is resolved inside the predicate, never post-filtered, so a grant, revoke,
-     * move, archive, or trash takes effect on the next query without reindexing. Trashed
-     * documents drop out through {@code deleted_at}, which the trash cascade also marks on
-     * descendants.
-     *
-     * <p>How far past the requested page the ranking is allowed to reach before access is
+     * How far past the requested page the ranking is allowed to reach before access is
      * resolved. Without a bound the resolver runs once per lexical match, which measured
      * at ~9.6 s for 20k documents in one workspace; with it, the first statement resolves
      * at most this many extra rows. A window that cannot fill the page is widened and
      * re-run (see {@link #search}), so rows the caller cannot see can delay a page but
-     * never truncate it.
+     * never truncate it. The query shape itself is assembled by {@link SearchSqlBuilder}.
      */
     static final int RESOLVE_WINDOW_SLACK = 100;
-
-    static final String SEARCH_SQL = "WITH q AS ("
-            + " SELECT websearch_to_tsquery(CAST(:language AS regconfig),"
-            + " unaccent('unaccent', CAST(:query AS text))) AS web,"
-            + " CASE WHEN CAST(:prefix AS text) IS NULL THEN NULL"
-            + " ELSE COALESCE(NULLIF(to_tsquery(CAST(:language AS regconfig),"
-            + " unaccent('unaccent', CAST(:prefix AS text))), ''::tsquery),"
-            // A typing prefix like a:* or and:* must not disappear as an English stopword.
-            + " to_tsquery('simple', unaccent('unaccent', CAST(:prefix AS text)))) END AS prefix"
-            + "), candidates AS ("
-            + " SELECT s.document_id FROM document_search s"
-            + " JOIN documents d ON d.id = s.document_id CROSS JOIN q"
-            + " WHERE d.workspace_id = :workspaceId AND d.deleted_at IS NULL"
-            + " AND (s.tsv @@ q.web OR (q.prefix IS NOT NULL AND s.tsv @@ q.prefix))"
-            + " UNION"
-            + " SELECT d.id FROM documents d"
-            + " WHERE d.workspace_id = :workspaceId AND d.deleted_at IS NULL"
-            + " AND CAST(:titlePrefix AS text) IS NOT NULL"
-            + " AND unaccent('unaccent', lower(d.title))"
-            + " LIKE unaccent('unaccent', CAST(:titlePrefix AS text)) ESCAPE '\\'"
-            + "), scored AS MATERIALIZED ("
-            + " SELECT d.id AS document_id,"
-            // Exact title: the whole normalized title equals the query, or the query's
-            // exact terms occur in the title. A prefix must never outrank this.
-            + " CASE WHEN unaccent('unaccent', lower(d.title)) ="
-            + " unaccent('unaccent', lower(CAST(:query AS text)))"
-            + " OR tv.document @@ q.web THEN 5"
-            // Title prefix: the last query token prefixes a title token (typing "an"
-            // finds "analytics"), or the title literally starts with the query.
-            + " WHEN (q.prefix IS NOT NULL AND tv.document @@ q.prefix)"
-            + " OR (CAST(:titlePrefix AS text) IS NOT NULL"
-            + " AND unaccent('unaccent', lower(d.title))"
-            + " LIKE unaccent('unaccent', CAST(:titlePrefix AS text)) ESCAPE '\\') THEN 4"
-            // Exact body match, only reached when neither title branch matched.
-            + " WHEN s.tsv @@ q.web THEN 3"
-            // Body prefix, then any other lexical candidate.
-            + " WHEN q.prefix IS NOT NULL AND s.tsv @@ q.prefix THEN 2 ELSE 1 END AS tier,"
-            + " GREATEST(ts_rank_cd(tv.document, q.web, 32),"
-            + " COALESCE(ts_rank_cd(tv.document, q.prefix, 32), 0),"
-            + " ts_rank_cd(s.tsv, q.web, 32),"
-            + " COALESCE(ts_rank_cd(s.tsv, q.prefix, 32), 0)) AS score,"
-            + " d.updated_at"
-            + " FROM candidates c"
-            + " JOIN documents d ON d.id = c.document_id"
-            + " LEFT JOIN document_search s ON s.document_id = d.id"
-            + " CROSS JOIN q"
-            + " CROSS JOIN LATERAL (SELECT to_tsvector(CAST(:language AS regconfig),"
-            + " unaccent('unaccent', d.title)) AS document) tv"
-            + " WHERE d.workspace_id = :workspaceId"
-            + " AND d.deleted_at IS NULL"
-            + "), ranked AS MATERIALIZED ("
-            + " SELECT scored.*, row_number() OVER (ORDER BY tier DESC, score DESC, updated_at DESC,"
-            + " document_id) AS sort_rank"
-            + " FROM scored"
-            + "), resolve_window AS MATERIALIZED ("
-            // Bounded before the resolver, not after: the window filter is cheap, and it
-            // keeps the per-row PL/pgSQL access check proportional to a page instead of
-            // to every document the query happens to match.
-            + " SELECT * FROM ranked WHERE sort_rank <= :resolveWindow"
-            // The window size travels with the page so the caller can tell an exhausted
-            // ranking from one the access bound cut short. The count sits in a one-row FROM
-            // and the page is a lateral, so an empty page still answers with its size.
-            + "), window_size AS MATERIALIZED (SELECT count(*) AS size FROM resolve_window)"
-            + " SELECT (SELECT size FROM window_size) AS window_size,"
-            + " p.document_id, p.title, p.updated_at, p.icon_type, p.icon_value, p.icon_color,"
-            + " p.title_headline, p.snippet"
-            + " FROM window_size w"
-            + " LEFT JOIN LATERAL ("
-            + " SELECT r.document_id, d.title, d.updated_at, d.icon_type, d.icon_value, d.icon_color,"
-            + " ts_headline(CAST(:language AS regconfig), d.title,"
-            + " COALESCE(CASE WHEN s.tsv @@ q.web THEN q.web END, q.prefix, q.web), :titleOptions) AS title_headline,"
-            + " ts_headline(CAST(:language AS regconfig), s.content,"
-            + " COALESCE(CASE WHEN s.tsv @@ q.web THEN q.web END, q.prefix, q.web), :snippetOptions) AS snippet,"
-            + " r.sort_rank"
-            + " FROM resolve_window r"
-            + " LEFT JOIN document_search s ON s.document_id = r.document_id"
-            + " JOIN documents d ON d.id = r.document_id"
-            + " CROSS JOIN q"
-            + " WHERE resolve_identity_access(:userId, r.document_id, 'ACTIVE')"
-            + " IN ('VIEW', 'COMMENT', 'EDIT', 'OWNER')"
-            + " ORDER BY r.sort_rank"
-            + " LIMIT :limit OFFSET :offset"
-            + ") p ON TRUE"
-            + " ORDER BY p.sort_rank";
 
     /**
      * Ancestor chains for a page of hits, stopping at the first ancestor the caller cannot
@@ -337,16 +257,24 @@ public class DocumentSearchRepository {
                 String.class);
     }
 
-    public List<SearchRow> search(UUID workspaceId, UUID userId, String query, String prefix, int limit, int offset) {
-        return search(workspaceId, userId, query, prefix, limit, offset, expansionDeadline());
+    public List<SearchRow> search(
+            UUID workspaceId, UUID userId, String query, String prefix, SearchFilters filters, int limit, int offset) {
+        return search(workspaceId, userId, query, prefix, filters, limit, offset, expansionDeadline());
     }
 
     public List<SearchRow> search(
-            UUID workspaceId, UUID userId, String query, String prefix, int limit, int offset, long deadline) {
+            UUID workspaceId,
+            UUID userId,
+            String query,
+            String prefix,
+            SearchFilters filters,
+            int limit,
+            int offset,
+            long deadline) {
         int window = limit + offset + RESOLVE_WINDOW_SLACK;
         while (true) {
             applyRemainingBudget(deadline);
-            SearchPage page = querySearch(workspaceId, userId, query, prefix, limit, offset, window);
+            SearchPage page = querySearch(workspaceId, userId, query, prefix, filters, limit, offset, window);
             if (page.rows().size() >= limit || !page.windowFilled(window)) {
                 return page.rows();
             }
@@ -378,33 +306,17 @@ public class DocumentSearchRepository {
     }
 
     private SearchPage querySearch(
-            UUID workspaceId, UUID userId, String query, String prefix, int limit, int offset, int resolveWindow) {
-        MapSqlParameterSource parameters = new MapSqlParameterSource()
-                .addValue("workspaceId", workspaceId)
-                .addValue("userId", userId)
-                .addValue("query", query)
-                .addValue("prefix", prefix)
-                // Preserve single-character symbol/emoji titles without bypassing websearch syntax.
-                .addValue("titlePrefix", titlePrefix(query, prefix))
-                // Clamped by the service; LIMIT is parameterized, never concatenated.
-                .addValue("limit", limit)
-                .addValue("offset", offset)
-                .addValue("resolveWindow", resolveWindow)
-                .addValue("language", properties.getLanguage())
-                .addValue("titleOptions", TextSegments.titleOptions())
-                .addValue("snippetOptions", TextSegments.snippetOptions());
-        return jdbc.query(SEARCH_SQL, parameters, DocumentSearchRepository::mapSearchPage);
-    }
-
-    /**
-     * The literal title-prefix pattern for the live-title branch. Simple typing and a
-     * single symbol/emoji query get one; websearch syntax does not, so quotes and
-     * negation keep their meaning. The tsquery path prefixes only the last word; this
-     * whole-query pattern exists so a page is findable before its projection row.
-     */
-    private static String titlePrefix(String query, String prefix) {
-        boolean singleLiteral = query.codePointCount(0, query.length()) == 1 && !"\"'-".contains(query);
-        return prefix != null || singleLiteral ? SearchQueries.likePrefix(query) : null;
+            UUID workspaceId,
+            UUID userId,
+            String query,
+            String prefix,
+            SearchFilters filters,
+            int limit,
+            int offset,
+            int resolveWindow) {
+        SearchSqlBuilder.BuiltSearchQuery built = SearchSqlBuilder.build(
+                workspaceId, userId, query, prefix, filters, limit, offset, resolveWindow, properties.getLanguage());
+        return jdbc.query(built.sql(), built.parameters(), DocumentSearchRepository::mapSearchPage);
     }
 
     /** Every ancestor link the caller may see, ordered root-first per document. */

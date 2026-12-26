@@ -5,6 +5,7 @@ import com.nextdocs.api.common.exception.ErrorCode;
 import com.nextdocs.api.pageicon.PageIconType;
 import com.nextdocs.api.pageicon.dto.response.PageIconResponse;
 import com.nextdocs.api.search.config.SearchProperties;
+import com.nextdocs.api.search.dto.request.SearchFilters;
 import com.nextdocs.api.search.dto.response.SearchBreadcrumbResponse;
 import com.nextdocs.api.search.dto.response.SearchHitResponse;
 import com.nextdocs.api.search.dto.response.SearchResponse;
@@ -52,6 +53,9 @@ public class SearchService {
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_OFFSET = 1000;
 
+    /** Raw query parameters carried together so new filters do not widen the signature. */
+    public record SearchQueryParams(String query, Boolean titleOnly, Integer limit, Integer offset) {}
+
     private final SearchProperties properties;
     private final WorkspaceAccessService workspaceAccessService;
     private final DocumentSearchRepository repository;
@@ -59,16 +63,17 @@ public class SearchService {
     private final SpaceRepository spaceRepository;
 
     @Transactional(readOnly = true)
-    public SearchResponse search(UUID userId, String rawQuery, Integer limit, Integer offset) {
+    public SearchResponse search(UUID userId, SearchQueryParams params) {
         requireEnabled();
-        String query = requireQuery(rawQuery, 1);
-        int pageSize = clamp(limit == null ? DEFAULT_LIMIT : limit, 1, properties.getMaxPageSize());
-        int start = offset == null ? 0 : offset;
+        String query = requireQuery(params.query(), 1);
+        int pageSize = clamp(params.limit() == null ? DEFAULT_LIMIT : params.limit(), 1, properties.getMaxPageSize());
+        int start = params.offset() == null ? 0 : params.offset();
         if (start < 0 || start > MAX_OFFSET) {
             // Clamping would serve the same last page for every offset beyond the ceiling,
             // so a paging client would never see the set end.
             throw new ApiException(ErrorCode.VALIDATION_FAILED, "Offset must be between 0 and " + MAX_OFFSET + ".");
         }
+        SearchFilters filters = SearchFilters.from(params.titleOnly());
         UUID workspaceId =
                 workspaceAccessService.requireMember(userId).workspace().getId();
         String prefix = SearchQueries.prefixQuery(query);
@@ -83,7 +88,7 @@ public class SearchService {
         });
         // One extra row answers hasMore without a COUNT over every match.
         List<SearchRow> rows = withSearchTimeout(
-                () -> repository.search(workspaceId, userId, query, prefix, pageSize + 1, start, deadline));
+                () -> repository.search(workspaceId, userId, query, prefix, filters, pageSize + 1, start, deadline));
         boolean pageFilled = rows.size() > pageSize;
         List<SearchRow> page = pageFilled ? rows.subList(0, pageSize) : rows;
         // A next page past the offset ceiling cannot be requested, so advertising it would
@@ -103,9 +108,10 @@ public class SearchService {
         // as-you-type search is in use. The query text can hold sensitive strings, so only
         // its shape is logged, at any level.
         log.debug(
-                "Search queryLength={} hasPrefix={} hits={} hasMore={} tookMs={}",
+                "Search queryLength={} hasPrefix={} titleOnly={} hits={} hasMore={} tookMs={}",
                 query.codePointCount(0, query.length()),
                 prefix != null,
+                filters.titleOnly(),
                 items.size(),
                 hasMore,
                 (System.nanoTime() - startedAt) / 1_000_000);
