@@ -41,6 +41,7 @@ import { MentionableCommentEditor } from '../../../../components/editor/mentions
 
 const components = ComponentsContext as unknown as React.Context<{
   Comments: { Editor: unknown };
+  Generic: { Timestamp: React.ComponentType<{ timestamp: Date }> };
 } | null>;
 
 const config = { documentId: 'doc-9', enabled: true, getAccessToken: () => null };
@@ -56,6 +57,12 @@ function ComponentsProbe() {
       {value?.Comments.Editor === MentionableCommentEditor ? 'overridden' : 'default'}
     </span>
   );
+}
+
+function TimestampProbe({ timestamp }: { timestamp: Date }) {
+  const value = useContext(components);
+  const Timestamp = value?.Generic.Timestamp;
+  return Timestamp ? <Timestamp timestamp={timestamp} /> : null;
 }
 
 describe('BlockNoteViewWithMentions', () => {
@@ -85,5 +92,21 @@ describe('BlockNoteViewWithMentions', () => {
     );
 
     expect(screen.getByTestId('components-probe')).toHaveTextContent('overridden');
+  });
+
+  it('renders compact date-only timestamps with full locale title and ISO dateTime', () => {
+    const timestamp = new Date('2027-01-01T12:00:00Z');
+    render(
+      <BlockNoteViewWithMentions editor={{} as never} mentionConfig={config}>
+        <TimestampProbe timestamp={timestamp} />
+      </BlockNoteViewWithMentions>
+    );
+
+    const time = screen.getByText(
+      timestamp.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    );
+    expect(time.tagName).toBe('TIME');
+    expect(time).toHaveAttribute('datetime', timestamp.toISOString());
+    expect(time).toHaveAttribute('title', timestamp.toLocaleString());
   });
 });

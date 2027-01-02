@@ -6,7 +6,12 @@ import {
   type InlineContentSchema,
   type StyleSchema,
 } from '@blocknote/core';
-import { BlockNoteViewRaw, ComponentsContext, type Components } from '@blocknote/react';
+import {
+  BlockNoteViewRaw,
+  ComponentsContext,
+  type ComponentProps,
+  type Components,
+} from '@blocknote/react';
 import {
   ShadCNComponentsContext,
   ShadCNDefaultComponents,
@@ -18,19 +23,36 @@ import { MentionableCommentEditor } from './MentionableCommentEditor';
 import { MentionConfigProvider, type MentionConfig } from './MentionConfigContext';
 
 /**
- * The shadcn `BlockNoteView` with one component swapped: the comment editor.
+ * BlockNote 0.59's default Timestamp appends the clock time, crowding the
+ * 300px comments rail. Keep the compact date format from 0.57 while leaving
+ * the full locale timestamp in `title` and ISO string in `dateTime`.
+ */
+function CompactTimestamp({ timestamp }: ComponentProps['Generic']['Timestamp']) {
+  return (
+    <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>
+      {timestamp.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+    </time>
+  );
+}
+
+/**
+ * The shadcn `BlockNoteView` with two components swapped: the comment editor
+ * and the compact comment timestamp.
  *
  * `@blocknote/shadcn` hard-codes its component map, so overriding `shadCNComponents`
  * only replaces primitives (buttons, popovers). Mentions need `Comments.Editor`,
- * which is part of that map. Reproducing the view here is the smallest seam that
- * keeps every other shadcn component identical while letting comment composers bind
- * their own `@` menu.
+ * and date-only comment headers need `Generic.Timestamp`, which are both part of
+ * that map. Reproducing the view here keeps every other shadcn component identical.
  */
 const componentsWithMentions: Components = {
   ...shadcnComponents,
   Comments: {
     ...shadcnComponents.Comments,
     Editor: MentionableCommentEditor,
+  },
+  Generic: {
+    ...shadcnComponents.Generic,
+    Timestamp: CompactTimestamp,
   },
 };
 

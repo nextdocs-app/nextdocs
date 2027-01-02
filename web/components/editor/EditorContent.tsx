@@ -254,10 +254,41 @@ export const customShadCNComponents: Partial<ShadCNComponents> = {
       // mounted (container is null) or during SSR.
       const portalContainer =
         container ?? (typeof document !== 'undefined' ? document.body : container);
+      // BlockNote 0.59 started forwarding Menu.Root's `position` prop to Base UI.
+      // That moved the drag-handle menu to the left of `::` and the table-handle /
+      // cell menus to the right-center of their handles instead of opening below
+      // the handle as 0.57 did when `Menu` ignored `position`.
+      const placementProps =
+        typeof props.className === 'string' &&
+        (props.className.includes('bn-drag-handle-menu') ||
+          props.className.includes('bn-table-handle-menu'))
+          ? { side: undefined, align: undefined }
+          : {};
       return (
         <ShadCNDefaultComponents.DropdownMenu.DropdownMenuContent
           container={portalContainer}
           {...props}
+          {...placementProps}
+        />
+      );
+    },
+    DropdownMenuSubContent: ({
+      ...props
+    }: React.ComponentProps<
+      typeof ShadCNDefaultComponents.DropdownMenu.DropdownMenuSubContent
+    >) => {
+      // BlockNote 0.59 forwards `align="center"` for `position="right"` on the
+      // Colors submenu, which stacks on top of our centering margin-top in
+      // editor-menus.css and pushes the submenu above the viewport. Restore
+      // 0.57's `align="start"` default so the submenu stays anchored beside Colors.
+      const placementProps =
+        typeof props.className === 'string' && props.className.includes('bn-color-picker-dropdown')
+          ? { align: 'start' as const }
+          : {};
+      return (
+        <ShadCNDefaultComponents.DropdownMenu.DropdownMenuSubContent
+          {...props}
+          {...placementProps}
         />
       );
     },

@@ -266,7 +266,8 @@
 
 /* Placeholder styling inside comment editor */
 .bn-comment-editor [data-content-type='paragraph'] .bn-inline-content:empty::before,
-.bn-comment-editor .bn-block-content:has(.ProseMirror-trailingBreak:only-child):after {
+.bn-comment-editor .bn-has-placeholder.bn-block-content::after,
+.bn-comment-editor .bn-has-placeholder > .bn-block-content::after {
   color: var(--muted-foreground) !important;
   opacity: 0.65 !important;
   font-style: normal !important;
@@ -315,7 +316,8 @@
 .bn-comment-actions-wrapper .bn-action-toolbar button,
 .bn-comment-actions-wrapper .bn-action-toolbar [data-slot='button'],
 .bn-comment-actions-wrapper button[data-slot='button'],
-.bn-comment-actions-wrapper .bn-button {
+.bn-comment-actions-wrapper .bn-button,
+.bn-comment-actions-wrapper .bn-toolbar-button {
   height: 28px !important;
   min-height: 28px !important;
   max-height: 28px !important;

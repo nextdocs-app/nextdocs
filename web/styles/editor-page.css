@@ -538,26 +538,37 @@
     --nd-hl-pink-text: var(--nd-hl-light-pink-text);
     --nd-hl-pink-bg: var(--nd-hl-light-pink-bg);
 
-    --bn-colors-editor-text: #121212 !important;
-    --bn-colors-editor-background: var(--background) !important;
-    --bn-colors-highlights-gray-text: var(--nd-hl-gray-text) !important;
-    --bn-colors-highlights-gray-background: var(--nd-hl-gray-bg) !important;
-    --bn-colors-highlights-brown-text: var(--nd-hl-brown-text) !important;
-    --bn-colors-highlights-brown-background: var(--nd-hl-brown-bg) !important;
-    --bn-colors-highlights-red-text: var(--nd-hl-red-text) !important;
-    --bn-colors-highlights-red-background: var(--nd-hl-red-bg) !important;
-    --bn-colors-highlights-orange-text: var(--nd-hl-orange-text) !important;
-    --bn-colors-highlights-orange-background: var(--nd-hl-orange-bg) !important;
-    --bn-colors-highlights-yellow-text: var(--nd-hl-yellow-text) !important;
-    --bn-colors-highlights-yellow-background: var(--nd-hl-yellow-bg) !important;
-    --bn-colors-highlights-green-text: var(--nd-hl-green-text) !important;
-    --bn-colors-highlights-green-background: var(--nd-hl-green-bg) !important;
-    --bn-colors-highlights-blue-text: var(--nd-hl-blue-text) !important;
-    --bn-colors-highlights-blue-background: var(--nd-hl-blue-bg) !important;
-    --bn-colors-highlights-purple-text: var(--nd-hl-purple-text) !important;
-    --bn-colors-highlights-purple-background: var(--nd-hl-purple-bg) !important;
-    --bn-colors-highlights-pink-text: var(--nd-hl-pink-text) !important;
-    --bn-colors-highlights-pink-background: var(--nd-hl-pink-bg) !important;
+    --bn-editor-color: #121212 !important;
+    --bn-editor-background: var(--background) !important;
+    --bn-toggle-button-color: #121212 !important;
+    --bn-toggle-add-button-color: #cfcfcf !important;
+    --bn-editor-placeholder-color: #cfcfcf !important;
+    --bn-emoji-picker-focus-ring-color: #cfcfcf !important;
+    --bn-source-error-color: var(--nd-hl-red-text) !important;
+    --bn-source-error-background: var(--nd-hl-red-bg) !important;
+    --bn-suggestion-background: var(--background) !important;
+    --bn-suggestion-color: #121212 !important;
+    --bn-block-selection-background: rgb(100 160 255 / 0.08) !important;
+    --bn-block-selection-border-color: rgb(100 160 255 / 0.3) !important;
+    --bn-inline-selection-background: rgb(100 160 255 / 0.3) !important;
+    --bn-highlight-gray-text: var(--nd-hl-gray-text) !important;
+    --bn-highlight-gray-background: var(--nd-hl-gray-bg) !important;
+    --bn-highlight-brown-text: var(--nd-hl-brown-text) !important;
+    --bn-highlight-brown-background: var(--nd-hl-brown-bg) !important;
+    --bn-highlight-red-text: var(--nd-hl-red-text) !important;
+    --bn-highlight-red-background: var(--nd-hl-red-bg) !important;
+    --bn-highlight-orange-text: var(--nd-hl-orange-text) !important;
+    --bn-highlight-orange-background: var(--nd-hl-orange-bg) !important;
+    --bn-highlight-yellow-text: var(--nd-hl-yellow-text) !important;
+    --bn-highlight-yellow-background: var(--nd-hl-yellow-bg) !important;
+    --bn-highlight-green-text: var(--nd-hl-green-text) !important;
+    --bn-highlight-green-background: var(--nd-hl-green-bg) !important;
+    --bn-highlight-blue-text: var(--nd-hl-blue-text) !important;
+    --bn-highlight-blue-background: var(--nd-hl-blue-bg) !important;
+    --bn-highlight-purple-text: var(--nd-hl-purple-text) !important;
+    --bn-highlight-purple-background: var(--nd-hl-purple-bg) !important;
+    --bn-highlight-pink-text: var(--nd-hl-pink-text) !important;
+    --bn-highlight-pink-background: var(--nd-hl-pink-bg) !important;
   }
 
   .bn-editor [data-style-type='backgroundColor'] {
@@ -579,55 +590,55 @@
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='gray']
     ) {
-    background-color: var(--bn-colors-highlights-gray-background);
+    background-color: var(--bn-highlight-gray-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='brown']
     ) {
-    background-color: var(--bn-colors-highlights-brown-background);
+    background-color: var(--bn-highlight-brown-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='red']
     ) {
-    background-color: var(--bn-colors-highlights-red-background);
+    background-color: var(--bn-highlight-red-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='orange']
     ) {
-    background-color: var(--bn-colors-highlights-orange-background);
+    background-color: var(--bn-highlight-orange-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='yellow']
     ) {
-    background-color: var(--bn-colors-highlights-yellow-background);
+    background-color: var(--bn-highlight-yellow-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='green']
     ) {
-    background-color: var(--bn-colors-highlights-green-background);
+    background-color: var(--bn-highlight-green-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='blue']
     ) {
-    background-color: var(--bn-colors-highlights-blue-background);
+    background-color: var(--bn-highlight-blue-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='purple']
     ) {
-    background-color: var(--bn-colors-highlights-purple-background);
+    background-color: var(--bn-highlight-purple-background);
   }
   .bn-editor
     .bn-block:has(
       > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-background-color='pink']
     ) {
-    background-color: var(--bn-colors-highlights-pink-background);
+    background-color: var(--bn-highlight-pink-background);
   }
   .bn-editor .bn-toggle-slot > .bn-block-content[data-background-color] {
     background-color: transparent;
@@ -637,8 +648,14 @@
   .dark .bn-container,
   .bn-root[data-color-scheme='dark'],
   .bn-container[data-color-scheme='dark'] {
-    --bn-colors-editor-text: #f2f2f2 !important;
-    --bn-colors-editor-background: var(--background) !important;
+    --bn-editor-color: #f2f2f2 !important;
+    --bn-editor-background: var(--background) !important;
+    --bn-toggle-button-color: #f2f2f2 !important;
+    --bn-toggle-add-button-color: #7f7f7f !important;
+    --bn-editor-placeholder-color: #7f7f7f !important;
+    --bn-emoji-picker-focus-ring-color: #7f7f7f !important;
+    --bn-suggestion-background: var(--background) !important;
+    --bn-suggestion-color: #f2f2f2 !important;
     --nd-hl-gray-text: var(--nd-hl-dark-gray-text);
     --nd-hl-gray-bg: var(--nd-hl-dark-gray-bg);
     --nd-hl-brown-text: var(--nd-hl-dark-brown-text);
@@ -680,8 +697,14 @@
   @media (prefers-color-scheme: dark) {
     html:not([data-theme='light']):not([data-theme='dark']) .bn-root,
     html:not([data-theme='light']):not([data-theme='dark']) .bn-container {
-      --bn-colors-editor-text: #f2f2f2 !important;
-      --bn-colors-editor-background: var(--background) !important;
+      --bn-editor-color: #f2f2f2 !important;
+      --bn-editor-background: var(--background) !important;
+      --bn-toggle-button-color: #f2f2f2 !important;
+      --bn-toggle-add-button-color: #7f7f7f !important;
+      --bn-editor-placeholder-color: #7f7f7f !important;
+      --bn-emoji-picker-focus-ring-color: #7f7f7f !important;
+      --bn-suggestion-background: var(--background) !important;
+      --bn-suggestion-color: #f2f2f2 !important;
       --nd-hl-gray-text: var(--nd-hl-dark-gray-text);
       --nd-hl-gray-bg: var(--nd-hl-dark-gray-bg);
       --nd-hl-brown-text: var(--nd-hl-dark-brown-text);
@@ -724,8 +747,14 @@
   /* Explicit light override — beats stale data-color-scheme="dark" */
   html[data-theme='light'] .bn-root,
   html[data-theme='light'] .bn-container {
-    --bn-colors-editor-text: #121212 !important;
-    --bn-colors-editor-background: var(--background) !important;
+    --bn-editor-color: #121212 !important;
+    --bn-editor-background: var(--background) !important;
+    --bn-toggle-button-color: #121212 !important;
+    --bn-toggle-add-button-color: #cfcfcf !important;
+    --bn-editor-placeholder-color: #cfcfcf !important;
+    --bn-emoji-picker-focus-ring-color: #cfcfcf !important;
+    --bn-suggestion-background: var(--background) !important;
+    --bn-suggestion-color: #121212 !important;
     --nd-hl-gray-text: var(--nd-hl-light-gray-text);
     --nd-hl-gray-bg: var(--nd-hl-light-gray-bg);
     --nd-hl-brown-text: var(--nd-hl-light-brown-text);

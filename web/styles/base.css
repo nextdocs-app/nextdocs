@@ -104,15 +104,16 @@ body.nd-is-dragging * {
 }
 
 /* Block editor & table drag drop cursor: same blue as the sidebar tree indicators and block DnD.
-   BlockNote sets the background color inline on blocks and defaults to #adf on tables, so !important is required. */
+   BlockNote sets the background color inline on blocks and draws table drop lines via ::before
+   using --bn-table-drop-cursor-color (default #adf); painting the cell element itself would fill
+   the entire cell during drag. */
 .prosemirror-dropcursor-block,
 .prosemirror-dropcursor-block-horizontal,
 .prosemirror-dropcursor-block-vertical-left,
 .prosemirror-dropcursor-block-vertical-right,
 .prosemirror-dropcursor-inline,
 .prosemirror-dropcursor-vertical,
-.bn-table-drop-cursor,
-.bn-shadcn .bn-table-drop-cursor,
-div.bn-table-drop-cursor {
+.bn-table-drop-cursor::before,
+.bn-shadcn .bn-table-drop-cursor::before {
   background-color: rgb(100 160 255 / 0.5) !important;
 }

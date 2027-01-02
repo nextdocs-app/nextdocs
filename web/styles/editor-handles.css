@@ -103,7 +103,7 @@
   }
 
   /* Side menu & table handle buttons */
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button,
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button,
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle) {
     display: inline-flex !important;
     align-items: center !important;
@@ -130,21 +130,21 @@
       transform 0.1s ease !important;
   }
 
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button:hover,
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button:hover,
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle):hover {
     background-color: var(--side-menu-hover-bg) !important;
     color: var(--side-menu-hover-color) !important;
     opacity: 1 !important;
   }
 
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button:active,
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button:active,
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle):active {
     background-color: var(--side-menu-active-bg) !important;
     transform: scale(0.92) !important;
   }
 
   :is(.bn-side-menu, .bn-shadcn .bn-side-menu)
-    .bn-button:is([data-state='open'], [aria-expanded='true']),
+    .bn-side-menu-button:is([data-state='open'], [aria-expanded='true']),
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle):is(
     [data-state='open'],
     [aria-expanded='true']
@@ -154,7 +154,7 @@
     opacity: 1 !important;
   }
 
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu):hover .bn-button:not(:hover) {
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu):hover .bn-side-menu-button:not(:hover) {
     opacity: 0.95 !important;
   }
 
@@ -169,16 +169,16 @@
   }
 
   /* Handle cursors & drag states */
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button:not([draggable='true']) {
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button:not([draggable='true']) {
     cursor: pointer !important;
   }
 
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button[draggable='true'],
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button[draggable='true'],
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle) {
     cursor: grab !important;
   }
 
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button[draggable='true']:active,
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button[draggable='true']:active,
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle):active,
   :is(
     .bn-table-handle,
@@ -214,7 +214,7 @@
   }
 
   /* SVG icon inside handle buttons */
-  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-button > svg,
+  :is(.bn-side-menu, .bn-shadcn .bn-side-menu) .bn-side-menu-button > svg,
   :is(.bn-table-handle, .bn-shadcn .bn-table-handle, button.bn-table-handle) > svg {
     box-sizing: content-box !important;
     width: 19px !important;

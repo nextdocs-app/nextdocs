@@ -292,6 +292,7 @@ html:has(.nd-app-scroll) {
   }
 
   .bn-mobile-formatting-toolbar .bn-toolbar .bn-button,
+  .bn-mobile-formatting-toolbar .bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger']),
   .bn-mobile-formatting-toolbar .bn-toolbar [data-slot='button'],
   .bn-mobile-formatting-toolbar .bn-toolbar [data-slot='toggle'],
   /* Chained `.bn-button` (set in MobileBlurEditorButton) so this beats the

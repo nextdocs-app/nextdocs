@@ -157,6 +157,16 @@ jest.mock('@blocknote/shadcn', () => ({
           </div>
         );
       },
+      DropdownMenuSubContent: ({
+        children,
+        ...props
+      }: React.ComponentPropsWithoutRef<'div'> & {
+        align?: 'start' | 'center' | 'end';
+      }) => (
+        <div data-slot="dropdown-menu-sub-content" {...props}>
+          {children}
+        </div>
+      ),
     },
     Popover: {
       PopoverTrigger: ({
@@ -2308,6 +2318,72 @@ describe('Editor Component', () => {
         expect.objectContaining({
           container: document.body,
         })
+      );
+    });
+
+    it('restores 0.57 dropdown placement for drag-handle, table-handle, and color submenus', async () => {
+      const { customShadCNComponents } = await import('@/components/editor/EditorContent');
+      const { ShadCNDefaultComponents } = await import('@blocknote/shadcn');
+
+      const mockDropdownMenuContent = jest.spyOn(
+        ShadCNDefaultComponents.DropdownMenu,
+        'DropdownMenuContent'
+      );
+      const mockDropdownMenuSubContent = jest.spyOn(
+        ShadCNDefaultComponents.DropdownMenu,
+        'DropdownMenuSubContent'
+      );
+
+      const DropdownMenuContent = customShadCNComponents.DropdownMenu
+        ?.DropdownMenuContent as React.ComponentType<{
+        className?: string;
+        side?: 'left' | 'right' | 'top' | 'bottom';
+        align?: 'start' | 'center' | 'end';
+        children?: React.ReactNode;
+      }>;
+      const DropdownMenuSubContent = customShadCNComponents.DropdownMenu
+        ?.DropdownMenuSubContent as React.ComponentType<{
+        className?: string;
+        align?: 'start' | 'center' | 'end';
+        children?: React.ReactNode;
+      }>;
+
+      for (const cls of [
+        'bn-menu-dropdown bn-drag-handle-menu',
+        'bn-menu-dropdown bn-table-handle-menu',
+      ]) {
+        mockDropdownMenuContent.mockClear();
+        render(
+          <DropdownMenuContent className={cls} side="right" align="center">
+            Menu
+          </DropdownMenuContent>
+        );
+        expect(mockDropdownMenuContent.mock.lastCall?.[0]).toEqual(
+          expect.objectContaining({ side: undefined, align: undefined })
+        );
+      }
+
+      mockDropdownMenuContent.mockClear();
+      render(
+        <DropdownMenuContent className="bn-menu-dropdown" side="bottom" align="start">
+          Other menu
+        </DropdownMenuContent>
+      );
+      expect(mockDropdownMenuContent.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ side: 'bottom', align: 'start' })
+      );
+
+      mockDropdownMenuSubContent.mockClear();
+      render(
+        <DropdownMenuSubContent
+          className="bn-menu-dropdown bn-color-picker-dropdown"
+          align="center"
+        >
+          Colors
+        </DropdownMenuSubContent>
+      );
+      expect(mockDropdownMenuSubContent.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ align: 'start' })
       );
     });
   });

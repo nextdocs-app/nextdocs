@@ -171,7 +171,6 @@
   height: auto !important;
   z-index: 20 !important;
   display: block !important;
-  pointer-events: auto !important;
 }
 
 /* For replies (which have 10px padding-top from separator line), align toolbar straight with author row */
@@ -496,7 +495,8 @@
 
 .bn-thread-composer .bn-comment-actions-wrapper button,
 .bn-thread-composer .bn-comment-actions-wrapper button[data-slot='button'],
-.bn-thread-composer .bn-comment-actions-wrapper .bn-button {
+.bn-thread-composer .bn-comment-actions-wrapper .bn-button,
+.bn-thread-composer .bn-comment-actions-wrapper .bn-toolbar-button {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;

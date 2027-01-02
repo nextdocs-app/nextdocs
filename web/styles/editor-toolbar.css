@@ -28,6 +28,7 @@
    it (see MobileBlurEditorButton), so it is listed here too — same
    background, icon colour, radius, padding, and feedback as every button. */
 .bn-toolbar .bn-button,
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger']),
 .bn-toolbar [data-slot='button'],
 .bn-toolbar [data-slot='toggle'],
 .bn-mobile-formatting-toolbar > .bn-blur-editor-button {
@@ -55,6 +56,7 @@
 
 /* Hover state */
 .bn-toolbar .bn-button:hover,
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger']):hover,
 .bn-toolbar [data-slot='button']:hover,
 .bn-toolbar [data-slot='toggle']:hover,
 .bn-mobile-formatting-toolbar > .bn-blur-editor-button:hover {
@@ -68,7 +70,9 @@
 .bn-toolbar [data-slot='toggle'][data-pressed],
 .bn-toolbar [data-slot='toggle'][data-state='on'],
 .bn-toolbar .bn-button[aria-pressed='true'],
-.bn-toolbar .bn-button[data-state='on'] {
+.bn-toolbar .bn-button[data-state='on'],
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger'])[aria-pressed='true'],
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger'])[data-state='on'] {
   background-color: var(--editor-toolbar-active-bg, rgba(215, 137, 127, 0.18)) !important;
   color: var(--editor-toolbar-active-color, #c06d62) !important;
   opacity: 1 !important;
@@ -128,6 +132,7 @@
 
 /* Icons inside toolbar buttons */
 .bn-toolbar .bn-button svg,
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger']) svg,
 .bn-toolbar [data-slot='button'] svg,
 .bn-toolbar [data-slot='toggle'] svg,
 .bn-mobile-formatting-toolbar > .bn-blur-editor-button svg {
@@ -153,6 +158,7 @@
 
 /* Disabled buttons */
 .bn-toolbar .bn-button:disabled,
+.bn-toolbar .bn-toolbar-button:not([data-slot='select-trigger']):is(:disabled, [data-disabled]),
 .bn-toolbar [data-slot='button']:disabled,
 .bn-toolbar [data-slot='toggle']:disabled,
 .bn-mobile-formatting-toolbar > .bn-blur-editor-button:disabled {
