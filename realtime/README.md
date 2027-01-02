@@ -36,8 +36,9 @@ refuses to start on unmigrated 0.11 keys. This cutover is stop-the-world:
 1. Stop every 0.11 realtime server and worker. (For lower migration risk with longer
    downtime, stop servers first, wait until `XLEN <prefix>:worker` returns `0` so 0.11
    workers persist active streams, then stop the workers.)
-2. Take a Redis snapshot (e.g. `BGSAVE`) so you can roll back if migration fails; any
-   unpersisted updates exist only in Redis.
+2. Take a synchronous Redis snapshot (`SAVE`, safe because step 1 stopped all
+   traffic; or wait for `LASTSAVE` to advance after `BGSAVE`) so you can roll back
+   if migration fails; any unpersisted updates exist only in Redis.
 3. Run the migration script once per prefix:
    ```bash
    YHUB_REDIS_URL=redis://localhost:6379 YHUB_REDIS_PREFIX=yhub \
