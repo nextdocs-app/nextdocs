@@ -43,7 +43,7 @@ docker start nextdocs-postgres nextdocs-redis nextdocs-mailpit
 # One-time database setup; drop + recreate for a clean slate
 docker exec nextdocs-postgres psql -U nextdocs -d postgres -c 'CREATE DATABASE nextdocs_e2e;'
 docker exec nextdocs-postgres psql -U nextdocs -d postgres -c 'CREATE DATABASE nextdocs_e2e_yhub;'
-POSTGRES=postgres://nextdocs:nextdocs@localhost:5433/nextdocs_e2e_yhub \
+YHUB_POSTGRES_URL=postgres://nextdocs:nextdocs@localhost:5433/nextdocs_e2e_yhub \
   node realtime/node_modules/@y/hub/bin/init-db.js
 ```
 

@@ -22,6 +22,9 @@ jest.mock('@blocknote/react', () => ({
     },
   })),
   useExtensionState: jest.fn(() => mockSelectedThreadId),
+}));
+
+jest.mock('@blocknote/react/comments', () => ({
   useThreads: jest.fn(() => mockThreads),
   ThreadsSidebar: ({ filter }: { filter: string }) => (
     <div data-testid="threads-sidebar" data-filter={filter}>

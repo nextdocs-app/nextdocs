@@ -7,7 +7,8 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react';
-import { ThreadsSidebar, useExtension, useExtensionState, useThreads } from '@blocknote/react';
+import { useExtension, useExtensionState } from '@blocknote/react';
+import { ThreadsSidebar, useThreads } from '@blocknote/react/comments';
 import type { CommentsFilter, CommentsSort } from '@/components/comments/CommentProvider';
 import { CommentsSidebarHeader } from '@/components/comments/CommentsSidebarHeader';
 import { CircleCheck, Comments as CommentsIcon } from '@/icons';

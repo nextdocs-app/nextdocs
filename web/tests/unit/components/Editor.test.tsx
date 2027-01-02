@@ -20,6 +20,8 @@ jest.mock('@blocknote/react', () => {
     blockTypeSelectItems: jest.fn(() => []),
     getFormattingToolbarItems: jest.fn(() => []),
     useBlockNoteEditor: jest.fn(() => ({
+      transact: jest.fn((fn: (tr: { doc: unknown }) => unknown) => fn({ doc: null })),
+      getBlock: jest.fn(),
       getExtension: jest.fn((key?: string) =>
         key === 'versioning'
           ? {
@@ -54,23 +56,21 @@ jest.mock('@blocknote/react', () => {
     FileRenameButton: () => null,
     FileDeleteButton: () => null,
     FileDownloadButton: () => null,
-    FilePreviewButton: () => null,
     TextAlignButton: () => null,
     ColorStyleButton: () => null,
     NestBlockButton: () => null,
     UnnestBlockButton: () => null,
     CreateLinkButton: () => null,
-    AddCommentButton: () => null,
     SideMenuController: () => null,
     SuggestionMenuController: jest.fn(() => null),
-    FloatingComposerController: () => null,
-    FloatingThreadController: jest.fn(() => null),
     getDefaultReactSlashMenuItems: jest.fn(() => []),
     AddBlockButton: () => null,
     DragHandleButton: () => null,
     useExtensionState: jest.fn(),
+    useEditorDOMElement: jest.fn(() => null),
+    useIsomorphicLayoutEffect: actualReact.useLayoutEffect,
     // CommentsSidebar runs its hooks even while closed (it renders nothing
-    // until it is opened), so it needs the extension and thread stores to exist.
+    // until it is opened), so it needs the extension store to exist.
     useExtension: jest.fn(() => ({
       userStore: {
         store: { subscribe: jest.fn(() => () => {}) },
@@ -78,8 +78,6 @@ jest.mock('@blocknote/react', () => {
         loadUsers: jest.fn(async () => {}),
       },
     })),
-    useThreads: jest.fn(() => new Map()),
-    ThreadsSidebar: () => <div data-testid="threads-sidebar" />,
     // Portals into the target like the real component, so tests can assert where
     // portalled children land; without a target they render inline.
     RenderInPortalElement: ({
@@ -273,6 +271,14 @@ jest.mock('@blocknote/core/y', () => ({
     rename: jest.fn(),
     remove: jest.fn(),
   })),
+}));
+
+jest.mock('@blocknote/react/comments', () => ({
+  AddCommentButton: () => null,
+  FloatingComposerController: () => null,
+  FloatingThreadController: jest.fn(() => null),
+  useThreads: jest.fn(() => new Map()),
+  ThreadsSidebar: () => <div data-testid="threads-sidebar" />,
 }));
 
 jest.mock('@blocknote/react/versioning', () => ({

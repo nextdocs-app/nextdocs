@@ -1,6 +1,6 @@
 'use client';
 
-// Forked from @blocknote/react 0.57.0:
+// Forked from @blocknote/react 0.59.0:
 //   src/components/TableHandles/TableHandlesController.tsx
 //
 // Deliberate deltas:
@@ -25,24 +25,36 @@ import {
   type InlineContentSchema,
   isTableCell,
   type StyleSchema,
+  type TableCell,
 } from '@blocknote/core';
-import { TableHandlesExtension } from '@blocknote/core/extensions';
+import { TableHandlesExtension, TableReorderExtension } from '@blocknote/core/extensions';
 import { autoUpdate, offset, type ReferenceElement, size } from '@floating-ui/react';
 import {
   ExtendButton,
   type ExtendButtonProps,
+  type FloatingUIOptions,
   GenericPopover,
   type GenericPopoverReference,
   PortalElementOverride,
   SplitButton,
   TableCellButton,
+  type TableCellButtonProps,
   TableHandle,
   type TableHandleProps,
   useBlockNoteEditor,
   useComponentsContext,
+  useEditorDOMElement,
   useExtensionState,
+  useIsomorphicLayoutEffect,
 } from '@blocknote/react';
-import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  type FC,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 const SplitOnlyCellMenu = () => {
   const Components = useComponentsContext()!;
@@ -53,6 +65,32 @@ const SplitOnlyCellMenu = () => {
     </Components.Generic.Menu.Dropdown>
   );
 };
+
+function subscribeToNothing() {
+  return () => {};
+}
+
+function useTableReorderState() {
+  const editor = useBlockNoteEditor();
+  const store = editor.getExtension(TableReorderExtension)?.store;
+  function getSnapshot() {
+    return store?.state;
+  }
+  return useSyncExternalStore(store?.subscribe ?? subscribeToNothing, getSnapshot, getSnapshot);
+}
+
+function tableHandleSide(direction: 'ltr' | 'rtl', edge: 'start' | 'end'): 'left' | 'right' {
+  return (direction === 'ltr') === (edge === 'start') ? 'left' : 'right';
+}
+
+function useEditorDirection(): 'ltr' | 'rtl' {
+  const element = useEditorDOMElement();
+  const [direction, setDirection] = useState<'ltr' | 'rtl'>('ltr');
+  useIsomorphicLayoutEffect(() => {
+    setDirection(element && getComputedStyle(element).direction === 'rtl' ? 'rtl' : 'ltr');
+  });
+  return direction;
+}
 
 /** True while the cell still overlaps the visible table wrapper. */
 export function isCellWithinWrapper(
@@ -78,56 +116,65 @@ type TableReferences = {
   cellReference?: GenericPopoverReference;
   rowReference?: GenericPopoverReference;
   columnReference?: GenericPopoverReference;
-  cellElement?: HTMLElement;
+  cellElement?: Element;
   wrapperElement?: HTMLElement;
+};
+
+type TableLikeContent<I extends InlineContentSchema, S extends StyleSchema> = {
+  rows?: ReadonlyArray<{ cells?: ReadonlyArray<TableCell<I, S>> }>;
 };
 
 export const CustomTableHandlesController = <
   I extends InlineContentSchema = DefaultInlineContentSchema,
   S extends StyleSchema = DefaultStyleSchema,
 >(props: {
+  tableCellHandle?: FC<TableCellButtonProps>;
   tableHandle?: FC<TableHandleProps>;
   extendButton?: FC<ExtendButtonProps>;
   portalElement?: HTMLElement;
 }) => {
   const editor = useBlockNoteEditor<BlockSchema, I, S>();
-
-  const [onlyShownElement, setOnlyShownElement] = useState<
-    | 'rowTableHandle'
-    | 'columnTableHandle'
-    | 'tableCellHandle'
-    | 'extendRowsButton'
-    | 'extendColumnsButton'
-    | undefined
-  >();
+  const direction = useEditorDirection();
 
   const state = useExtensionState(TableHandlesExtension);
+  const drag = useTableReorderState();
+  const onlyHandle = drag?.axis ?? (state?.kind === 'menu' ? state.activeMenu : undefined);
+  const resizeAxis = state?.kind === 'resize' ? state.axis : undefined;
+  const blockId = drag?.blockId ?? state?.blockId;
+  const cell = drag?.anchorCell ?? (state?.kind !== 'resize' ? state?.cell : undefined);
+  const rowIndex = cell?.row;
+  const colIndex = cell?.col;
+  const doc = editor.transact((tr) => tr.doc);
 
   const references = useMemo<TableReferences>(() => {
-    if (!state) {
+    if (blockId === undefined) {
       return {};
     }
 
-    const nodePosInfo = getNodeById(state.block.id, editor.prosemirrorState.doc);
+    const nodePosInfo = getNodeById(blockId, doc);
     if (!nodePosInfo) {
       return {};
     }
 
     const tableBeforePos = nodePosInfo.posBeforeNode + 1;
-    const tableNode = editor.prosemirrorView.domAtPos(tableBeforePos + 1).node;
-    if (!(tableNode instanceof HTMLElement)) {
+    const tableFrame = editor.prosemirrorView.nodeDOM(tableBeforePos);
+    const tableElement =
+      tableFrame instanceof Element
+        ? tableFrame.querySelector(':scope > .tableWrapper > .tableWrapper-inner > table > tbody')
+        : null;
+    if (!tableElement) {
       return {};
     }
 
-    const tableWrapper = tableNode.closest<HTMLElement>('.tableWrapper');
+    const tableWrapper = tableElement.closest<HTMLElement>('.tableWrapper');
     const getWrapperRect = () =>
-      tableWrapper ? tableWrapper.getBoundingClientRect() : tableNode.getBoundingClientRect();
+      tableWrapper ? tableWrapper.getBoundingClientRect() : tableElement.getBoundingClientRect();
 
     const result: TableReferences = {
       tableReference: {
-        element: tableNode,
+        element: tableElement,
         getBoundingClientRect: () => {
-          const tableRect = tableNode.getBoundingClientRect();
+          const tableRect = tableElement.getBoundingClientRect();
           const { left, width } = getVisibleHorizontalSpan(tableRect, getWrapperRect());
 
           return new DOMRect(left, tableRect.top, width, tableRect.height);
@@ -135,58 +182,50 @@ export const CustomTableHandlesController = <
       },
     };
 
-    if (state.rowIndex === undefined || state.colIndex === undefined) {
+    if (rowIndex === undefined || colIndex === undefined) {
       return result;
     }
 
-    const rowBeforePos = editor.prosemirrorState.doc
-      .resolve(tableBeforePos + 1)
-      .posAtIndex(state.rowIndex);
-    const cellBeforePos = editor.prosemirrorState.doc
-      .resolve(rowBeforePos + 1)
-      .posAtIndex(state.colIndex);
+    const rowBeforePos = doc.resolve(tableBeforePos + 1).posAtIndex(rowIndex);
+    const cellBeforePos = doc.resolve(rowBeforePos + 1).posAtIndex(colIndex);
 
-    const cellNode = editor.prosemirrorView.domAtPos(cellBeforePos + 1).node;
-    if (!(cellNode instanceof HTMLElement)) {
-      return result;
+    const cellElement = editor.prosemirrorView.nodeDOM(cellBeforePos);
+    if (!(cellElement instanceof Element)) {
+      return {};
     }
 
-    result.cellElement = cellNode;
+    result.cellElement = cellElement;
     result.wrapperElement = tableWrapper ?? undefined;
-    result.cellReference = { element: cellNode };
+    result.cellReference = { element: cellElement };
 
     result.rowReference = {
-      element: tableNode,
+      element: tableElement,
       getBoundingClientRect: () => {
-        const tableRect = tableNode.getBoundingClientRect();
-        const currentWrapperRect = getWrapperRect();
-        const currentCellRect = cellNode.getBoundingClientRect();
-
-        // Pin the handle's X origin to the visible table wrapper boundary in the
-        // editor gutter so horizontal scrolling never displaces it into the sidebar.
-        const pinnedLeft = Math.max(tableRect.left, currentWrapperRect.left);
+        const tableRect = tableElement.getBoundingClientRect();
+        const currentCellRect = cellElement.getBoundingClientRect();
+        // Pin the handle's horizontal span to the visible table wrapper so
+        // horizontal scrolling never displaces it into the sidebar.
+        const { left: pinnedLeft, width } = getVisibleHorizontalSpan(tableRect, getWrapperRect());
 
         return new DOMRect(
           pinnedLeft,
-          state.draggingState && state.draggingState.draggedCellOrientation === 'row'
-            ? state.draggingState.mousePos - currentCellRect.height / 2
-            : currentCellRect.top,
-          tableRect.width,
+          drag?.axis === 'row' ? drag.mousePos - currentCellRect.height / 2 : currentCellRect.top,
+          width,
           currentCellRect.height
         );
       },
     };
 
     result.columnReference = {
-      element: tableNode,
+      element: tableElement,
       getBoundingClientRect: () => {
-        const tableRect = tableNode.getBoundingClientRect();
-        const currentCellRect = cellNode.getBoundingClientRect();
+        const tableRect = tableElement.getBoundingClientRect();
+        const currentCellRect = cellElement.getBoundingClientRect();
 
         // Dragging follows the pointer, not the cell, so leave it untouched.
-        if (state.draggingState && state.draggingState.draggedCellOrientation === 'col') {
+        if (drag?.axis === 'column') {
           return new DOMRect(
-            state.draggingState.mousePos - currentCellRect.width / 2,
+            drag.mousePos - currentCellRect.width / 2,
             tableRect.top,
             currentCellRect.width,
             tableRect.height
@@ -203,23 +242,25 @@ export const CustomTableHandlesController = <
     };
 
     return result;
-  }, [editor, state]);
+  }, [editor, doc, blockId, rowIndex, colIndex, drag]);
 
   // The extension state only changes when the pointer moves over the table.
   // Watch the wrapper instead so a horizontally scrolled-out cell hides its
-  // column handle immediately.
+  // column handle immediately. Unmounting TableHandle also triggers upstream's
+  // useTableMenu cleanup to release an open column menu lock.
   const [isCellVisible, setIsCellVisible] = useState(true);
   useLayoutEffect(() => {
-    const cell = references.cellElement;
+    const cellElement = references.cellElement;
     const wrapper = references.wrapperElement;
 
-    if (!cell || !wrapper) {
+    if (!cellElement || !wrapper) {
+      setIsCellVisible(true);
       return;
     }
 
     const updateVisibility = () => {
       setIsCellVisible(
-        isCellWithinWrapper(cell.getBoundingClientRect(), wrapper.getBoundingClientRect())
+        isCellWithinWrapper(cellElement.getBoundingClientRect(), wrapper.getBoundingClientRect())
       );
     };
 
@@ -231,7 +272,7 @@ export const CustomTableHandlesController = <
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(updateVisibility);
       observer.observe(wrapper);
-      observer.observe(cell);
+      observer.observe(cellElement);
     }
 
     return () => {
@@ -241,6 +282,8 @@ export const CustomTableHandlesController = <
     };
   }, [references.cellElement, references.wrapperElement]);
 
+  // Hides the table handles on ancestor scroll so they don't overflow
+  // outside the editor's scroll container.
   const whileElementsMounted = useCallback(
     (reference: ReferenceElement, floating: HTMLElement) => {
       let initialized = false;
@@ -252,7 +295,7 @@ export const CustomTableHandlesController = <
             initialized = true;
             return;
           }
-          editor.getExtension(TableHandlesExtension)?.hideHandlesIfNotFrozen();
+          editor.getExtension(TableHandlesExtension)?.dismissHandles();
         },
         {
           ancestorScroll: true,
@@ -265,9 +308,14 @@ export const CustomTableHandlesController = <
     [editor]
   );
 
+  const tableBlock = blockId ? editor.getBlock(blockId) : undefined;
+  const tableContent =
+    tableBlock?.type === 'table' && tableBlock.content && typeof tableBlock.content === 'object'
+      ? (tableBlock.content as TableLikeContent<I, S>)
+      : undefined;
   const cellToSplit =
-    state?.rowIndex !== undefined && state?.colIndex !== undefined
-      ? state.block.content.rows[state.rowIndex]?.cells?.[state.colIndex]
+    rowIndex !== undefined && colIndex !== undefined
+      ? tableContent?.rows?.[rowIndex]?.cells?.[colIndex]
       : undefined;
   const canSplitCell = Boolean(
     cellToSplit &&
@@ -276,226 +324,180 @@ export const CustomTableHandlesController = <
     (getRowspan(cellToSplit) > 1 || getColspan(cellToSplit) > 1)
   );
 
-  const isColumnHandleShown =
-    Boolean(state) &&
-    Boolean(state?.show) &&
-    state?.colIndex !== undefined &&
-    isCellVisible &&
-    (!onlyShownElement || onlyShownElement === 'columnTableHandle');
-  const isColumnMenuOpen = isColumnHandleShown && onlyShownElement === 'columnTableHandle';
+  const showRow = !!cell && (!onlyHandle || onlyHandle === 'row');
+  const showColumn =
+    !!cell &&
+    (isCellVisible || drag?.axis === 'column') &&
+    (!onlyHandle || onlyHandle === 'column');
+  const showCell = !!cell && canSplitCell && (!onlyHandle || onlyHandle === 'cell');
+  const showRowEdge =
+    !drag && (resizeAxis === 'row' || (state?.kind === 'hover' && state.edges.row));
+  const showColumnEdge =
+    !drag && (resizeAxis === 'column' || (state?.kind === 'hover' && state.edges.column));
 
-  // A scroll can unmount the column handle while its menu is open, which skips
-  // the menu's `onOpenChange(false)` and leaves the extension frozen with every
-  // other element hidden. Release only the state this handle owns, so an open
-  // row menu keeps its own freeze.
-  useEffect(() => {
-    if (!isColumnMenuOpen) {
-      return;
-    }
-
-    return () => {
-      setOnlyShownElement((current) => (current === 'columnTableHandle' ? undefined : current));
-      editor.getExtension(TableHandlesExtension)?.unfreezeHandles();
-    };
-  }, [editor, isColumnMenuOpen]);
-
-  const floatingUIOptions = useMemo(() => {
-    if (!state) {
-      return undefined;
-    }
-
-    return {
-      rowTableHandle: {
-        useFloatingOptions: {
-          open:
-            state.show &&
-            state.rowIndex !== undefined &&
-            (!onlyShownElement || onlyShownElement === 'rowTableHandle'),
-          placement: 'left' as const,
-          middleware: [offset(-10)],
-          whileElementsMounted,
-        },
-        focusManagerProps: {
-          disabled: true,
-        },
-        elementProps: {
-          style: {
-            zIndex: 10,
-          },
-        },
-      },
-      columnTableHandle: {
-        useFloatingOptions: {
-          open:
-            state.show &&
-            state.colIndex !== undefined &&
-            isCellVisible &&
-            (!onlyShownElement || onlyShownElement === 'columnTableHandle'),
-          placement: 'top' as const,
-          middleware: [offset(-12)],
-          whileElementsMounted,
-        },
-        focusManagerProps: {
-          disabled: true,
-        },
-        elementProps: {
-          style: {
-            zIndex: 10,
-          },
-        },
-      },
-      tableCellHandle: {
-        useFloatingOptions: {
-          open:
-            state.show &&
-            canSplitCell &&
-            (!onlyShownElement || onlyShownElement === 'tableCellHandle'),
-          placement: 'top-end' as const,
-          middleware: [offset({ mainAxis: -15, crossAxis: -1 })],
-          whileElementsMounted,
-        },
-        focusManagerProps: {
-          disabled: true,
-        },
-        elementProps: {
-          style: {
-            zIndex: 10,
-          },
-        },
-      },
-      extendRowsButton: {
-        useFloatingOptions: {
-          open:
-            state.show &&
-            state.showAddOrRemoveRowsButton &&
-            (!onlyShownElement || onlyShownElement === 'extendRowsButton'),
-          placement: 'bottom' as const,
-          whileElementsMounted,
-          middleware: [
-            size({
-              apply({ rects, elements }) {
-                Object.assign(elements.floating.style, {
-                  width: `${rects.reference.width}px`,
-                });
+  const floatingUIOptions = useMemo<
+    | {
+        rowTableHandle: FloatingUIOptions;
+        columnTableHandle: FloatingUIOptions;
+        tableCellHandle: FloatingUIOptions;
+        extendRowsButton: FloatingUIOptions;
+        extendColumnsButton: FloatingUIOptions;
+      }
+    | undefined
+  >(
+    () =>
+      blockId !== undefined
+        ? {
+            rowTableHandle: {
+              useFloatingOptions: {
+                open: showRow,
+                placement: tableHandleSide(direction, 'start'),
+                middleware: [offset(-10)],
+                whileElementsMounted,
               },
-            }),
-          ],
-        },
-        focusManagerProps: {
-          disabled: true,
-        },
-        elementProps: {
-          style: {
-            zIndex: 10,
-          },
-        },
-      },
-      extendColumnsButton: {
-        useFloatingOptions: {
-          open:
-            state.show &&
-            state.showAddOrRemoveColumnsButton &&
-            (!onlyShownElement || onlyShownElement === 'extendColumnsButton'),
-          placement: 'right' as const,
-          whileElementsMounted,
-          middleware: [
-            size({
-              apply({ rects, elements }) {
-                Object.assign(elements.floating.style, {
-                  height: `${rects.reference.height}px`,
-                });
+              focusManagerProps: {
+                disabled: true,
               },
-            }),
-          ],
-        },
-        focusManagerProps: {
-          disabled: true,
-        },
-        elementProps: {
-          style: {
-            zIndex: 10,
-          },
-        },
-      },
-    };
-  }, [state, onlyShownElement, canSplitCell, isCellVisible, whileElementsMounted]);
+              elementProps: {
+                style: {
+                  zIndex: 10,
+                },
+              },
+            },
+            columnTableHandle: {
+              useFloatingOptions: {
+                open: showColumn,
+                placement: 'top',
+                middleware: [offset(-12)],
+                whileElementsMounted,
+              },
+              focusManagerProps: {
+                disabled: true,
+              },
+              elementProps: {
+                style: {
+                  zIndex: 10,
+                },
+              },
+            },
+            tableCellHandle: {
+              useFloatingOptions: {
+                open: showCell,
+                placement: 'top-end',
+                middleware: [offset({ mainAxis: -15, crossAxis: -1 })],
+                whileElementsMounted,
+              },
+              focusManagerProps: {
+                disabled: true,
+              },
+              elementProps: {
+                style: {
+                  zIndex: 10,
+                },
+              },
+            },
+            extendRowsButton: {
+              useFloatingOptions: {
+                open: showRowEdge,
+                placement: 'bottom',
+                whileElementsMounted,
+                middleware: [
+                  size({
+                    apply({ rects, elements }) {
+                      Object.assign(elements.floating.style, {
+                        width: `${rects.reference.width}px`,
+                      });
+                    },
+                  }),
+                ],
+              },
+              focusManagerProps: {
+                disabled: true,
+              },
+              elementProps: {
+                style: {
+                  zIndex: 10,
+                },
+              },
+            },
+            extendColumnsButton: {
+              useFloatingOptions: {
+                open: showColumnEdge,
+                placement: tableHandleSide(direction, 'end'),
+                whileElementsMounted,
+                middleware: [
+                  size({
+                    apply({ rects, elements }) {
+                      Object.assign(elements.floating.style, {
+                        height: `${rects.reference.height}px`,
+                      });
+                    },
+                  }),
+                ],
+              },
+              focusManagerProps: {
+                disabled: true,
+              },
+              elementProps: {
+                style: {
+                  zIndex: 10,
+                },
+              },
+            },
+          }
+        : undefined,
+    [
+      direction,
+      whileElementsMounted,
+      blockId,
+      showRow,
+      showColumn,
+      showCell,
+      showRowEdge,
+      showColumnEdge,
+    ]
+  );
 
-  if (!state) {
+  if (blockId === undefined || !editor.isEditable) {
     return null;
   }
 
   const TableHandleComponent = props.tableHandle || TableHandle;
   const ExtendButtonComponent = props.extendButton || ExtendButton;
+  const TableCellHandleComponent = props.tableCellHandle || TableCellButton;
 
   return (
     <PortalElementOverride target={props.portalElement}>
       <GenericPopover reference={references?.rowReference} {...floatingUIOptions?.rowTableHandle}>
-        {state.show &&
-          state.rowIndex !== undefined &&
-          (!onlyShownElement || onlyShownElement === 'rowTableHandle') && (
-            <TableHandleComponent
-              orientation="row"
-              hideOtherElements={(hide) => setOnlyShownElement(hide ? 'rowTableHandle' : undefined)}
-            />
-          )}
+        {showRow && <TableHandleComponent orientation="row" />}
       </GenericPopover>
       <GenericPopover
         reference={references?.columnReference}
         {...floatingUIOptions?.columnTableHandle}
       >
-        {state.show &&
-          state.colIndex !== undefined &&
-          isCellVisible &&
-          (!onlyShownElement || onlyShownElement === 'columnTableHandle') && (
-            <TableHandleComponent
-              orientation="column"
-              hideOtherElements={(hide) =>
-                setOnlyShownElement(hide ? 'columnTableHandle' : undefined)
-              }
-            />
-          )}
+        {showColumn && <TableHandleComponent orientation="column" />}
       </GenericPopover>
       <GenericPopover reference={references?.cellReference} {...floatingUIOptions?.tableCellHandle}>
-        {state.show &&
-          canSplitCell &&
-          (!onlyShownElement || onlyShownElement === 'tableCellHandle') && (
-            <TableCellButton
-              tableCellMenu={SplitOnlyCellMenu}
-              hideOtherElements={(hide) =>
-                setOnlyShownElement(hide ? 'tableCellHandle' : undefined)
-              }
-            />
-          )}
+        {showCell && <TableCellHandleComponent tableCellMenu={SplitOnlyCellMenu} />}
       </GenericPopover>
       <GenericPopover
         reference={references?.tableReference}
         {...floatingUIOptions?.extendRowsButton}
       >
-        {state.show &&
-          state.showAddOrRemoveRowsButton &&
-          (!onlyShownElement || onlyShownElement === 'extendRowsButton') && (
-            <ExtendButtonComponent
-              orientation="addOrRemoveRows"
-              hideOtherElements={(hide) =>
-                setOnlyShownElement(hide ? 'extendRowsButton' : undefined)
-              }
-            />
-          )}
+        {showRowEdge && (
+          <ExtendButtonComponent orientation="addOrRemoveRows" resizing={resizeAxis === 'row'} />
+        )}
       </GenericPopover>
       <GenericPopover
         reference={references?.tableReference}
         {...floatingUIOptions?.extendColumnsButton}
       >
-        {state.show &&
-          state.showAddOrRemoveColumnsButton &&
-          (!onlyShownElement || onlyShownElement === 'extendColumnsButton') && (
-            <ExtendButtonComponent
-              orientation="addOrRemoveColumns"
-              hideOtherElements={(hide) =>
-                setOnlyShownElement(hide ? 'extendColumnsButton' : undefined)
-              }
-            />
-          )}
+        {showColumnEdge && (
+          <ExtendButtonComponent
+            orientation="addOrRemoveColumns"
+            resizing={resizeAxis === 'column'}
+          />
+        )}
       </GenericPopover>
     </PortalElementOverride>
   );

@@ -186,7 +186,7 @@ describe('MobileDraggableBlocksExtension', () => {
     // Test click handler when unfocused: resolves tapped coordinates and focuses
     const clickHandler = plugin.props.handleDOMEvents?.click;
     expect(clickHandler).toBeDefined();
-    jest.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 1 });
+    jest.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 1, affinity: 0 });
     const focusSpy = jest.spyOn(view, 'focus');
     const mouseEvent = new MouseEvent('click', { clientX: 50, clientY: 100 });
 
