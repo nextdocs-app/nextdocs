@@ -1385,22 +1385,7 @@ class DocumentService {
 
   public async updateMetadata(id: string, updates: Partial<DocumentMeta>): Promise<void> {
     try {
-      const storedDoc = await indexedDBService.getDocument(id);
-
-      if (!storedDoc) {
-        throw new Error('Document not found');
-      }
-
-      const updatedMeta: DocumentMeta = {
-        ...storedDoc.meta,
-        ...updates,
-        updatedAt: new Date().toISOString(),
-      };
-
-      await indexedDBService.saveDocument({
-        ...storedDoc,
-        meta: updatedMeta,
-      });
+      await indexedDBService.updateDocumentMetadata(id, updates);
     } catch (error) {
       console.error('Failed to update metadata:', error);
       throw error;

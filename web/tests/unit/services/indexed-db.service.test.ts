@@ -60,6 +60,125 @@ describe('indexed-db.service', () => {
     });
   });
 
+  describe('updateDocumentMetadata', () => {
+    it('should update only requested metadata fields and preserve stored state', async () => {
+      const yjsState = new Uint8Array([9, 8, 7, 6]);
+      const createdAt = '2024-01-01T00:00:00.000Z';
+      const updatedAt = '2024-01-02T00:00:00.000Z';
+      const doc: StoredDocument = {
+        id: 'test-doc',
+        meta: {
+          title: 'Original Title',
+          icon: { type: 'emoji', value: '📄' },
+          cover: { type: 'upload', value: 'attachment-1', position: 0.5 },
+          pageWidth: 'DEFAULT',
+          createdAt,
+          updatedAt,
+          deletedAt: '2024-01-03T00:00:00.000Z',
+          purgeAt: '2024-02-03T00:00:00.000Z',
+        },
+        yjsState,
+        version: 3,
+        origin: 'public-link',
+      };
+
+      await indexedDBService.saveDocument(doc);
+      await indexedDBService.updateDocumentMetadata('test-doc', {
+        title: 'Updated Title',
+        pageWidth: 'WIDE',
+      });
+
+      const retrieved = await indexedDBService.getDocument('test-doc');
+      expect(retrieved).toBeDefined();
+      expect(retrieved?.id).toBe('test-doc');
+      expect(retrieved?.yjsState).toEqual(yjsState);
+      expect(retrieved?.version).toBe(3);
+      expect(retrieved?.origin).toBe('public-link');
+      expect(retrieved?.meta).toEqual({
+        ...doc.meta,
+        title: 'Updated Title',
+        pageWidth: 'WIDE',
+        updatedAt: expect.any(String),
+      });
+      expect(retrieved?.meta.title).toBe('Updated Title');
+      expect(retrieved?.meta.pageWidth).toBe('WIDE');
+      expect(retrieved?.meta.icon).toEqual(doc.meta.icon);
+      expect(retrieved?.meta.cover).toEqual(doc.meta.cover);
+      expect(retrieved?.meta.createdAt).toBe(createdAt);
+      expect(retrieved?.meta.updatedAt).not.toBe(updatedAt);
+      expect(Number.isNaN(Date.parse(retrieved?.meta.updatedAt ?? ''))).toBe(false);
+    });
+
+    it('should clear metadata fields explicitly set to undefined', async () => {
+      const doc: StoredDocument = {
+        id: 'test-doc',
+        meta: {
+          title: 'Title',
+          icon: { type: 'emoji', value: '📄' },
+          cover: { type: 'upload', value: 'attachment-1', position: 0.5 },
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-01T00:00:00.000Z',
+          deletedAt: '2024-01-02T00:00:00.000Z',
+          purgeAt: '2024-02-02T00:00:00.000Z',
+        },
+        yjsState: new Uint8Array([1, 2, 3]),
+        version: 1,
+      };
+
+      await indexedDBService.saveDocument(doc);
+      await indexedDBService.updateDocumentMetadata('test-doc', {
+        icon: undefined,
+        cover: undefined,
+        deletedAt: undefined,
+        purgeAt: undefined,
+      });
+
+      const retrieved = await indexedDBService.getDocument('test-doc');
+      expect(retrieved?.meta.title).toBe('Title');
+      expect(retrieved?.meta).not.toHaveProperty('icon');
+      expect(retrieved?.meta).not.toHaveProperty('cover');
+      expect(retrieved?.meta).not.toHaveProperty('deletedAt');
+      expect(retrieved?.meta).not.toHaveProperty('purgeAt');
+    });
+
+    it('should reject for a non-existent document', async () => {
+      await expect(
+        indexedDBService.updateDocumentMetadata('missing-doc', { title: 'Nope' })
+      ).rejects.toThrow('Document not found');
+      expect(await indexedDBService.getDocument('missing-doc')).toBeUndefined();
+    });
+
+    it('should apply concurrent field-scoped updates without clobbering each other', async () => {
+      const doc: StoredDocument = {
+        id: 'test-doc',
+        meta: {
+          title: 'Original Title',
+          pageWidth: 'DEFAULT',
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-01T00:00:00.000Z',
+        },
+        yjsState: new Uint8Array([4, 5, 6]),
+        version: 2,
+      };
+
+      await indexedDBService.saveDocument(doc);
+      await Promise.all([
+        indexedDBService.updateDocumentMetadata('test-doc', { title: 'New Title' }),
+        indexedDBService.updateDocumentMetadata('test-doc', {
+          pageWidth: 'FULL',
+          icon: { type: 'emoji', value: '🚀' },
+        }),
+      ]);
+
+      const retrieved = await indexedDBService.getDocument('test-doc');
+      expect(retrieved?.meta.title).toBe('New Title');
+      expect(retrieved?.meta.pageWidth).toBe('FULL');
+      expect(retrieved?.meta.icon).toEqual({ type: 'emoji', value: '🚀' });
+      expect(retrieved?.yjsState).toEqual(doc.yjsState);
+      expect(retrieved?.version).toBe(2);
+    });
+  });
+
   describe('deleteDocument', () => {
     it('should delete a document', async () => {
       const doc: StoredDocument = {
