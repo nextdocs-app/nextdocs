@@ -20,6 +20,7 @@ import com.nextdocs.api.workspace.entity.WorkspaceRole;
 import com.nextdocs.api.workspace.repository.WorkspaceMemberRepository;
 import com.nextdocs.api.workspace.service.WorkspaceAccessService;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -149,6 +150,25 @@ class PermissionServiceTest {
         assertEquals(1, batches.getAllValues().get(1).split(",").length);
         // Both chunks contribute; a chunked loop that dropped a result would lose one.
         assertEquals(java.util.Set.of(documentIds.get(0), documentIds.get(1000)), levels.keySet());
+    }
+
+    @Test
+    void resolveIdentityAccessBatch_runsBudgetHookBeforeEveryChunkQuery() {
+        UUID userId = UUID.randomUUID();
+        List<UUID> documentIds = java.util.stream.IntStream.range(0, 1001)
+                .mapToObj(index -> UUID.randomUUID())
+                .toList();
+        List<String> events = new ArrayList<>();
+        when(documentRepository.resolveIdentityAccessBatch(eq(userId), anyString()))
+                .thenAnswer(invocation -> {
+                    events.add("query");
+                    String joined = invocation.getArgument(1);
+                    return List.<Object[]>of(new Object[] {UUID.fromString(joined.substring(0, 36)), "VIEW"});
+                });
+
+        permissionService.resolveIdentityAccessBatch(userId, documentIds, () -> events.add("budget"));
+
+        assertEquals(List.of("budget", "query", "budget", "query"), events);
     }
 
     @Test

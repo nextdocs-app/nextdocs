@@ -4,9 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nextdocs.api.PostgresTestSupport;
-import com.nextdocs.api.search.config.SearchProperties;
+import com.nextdocs.api.search.dto.request.SearchFilters;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -15,89 +14,15 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 /**
  * Runs V42 and the search SQL against real PostgreSQL. H2 never sees this code: the
  * projection, tsquery operators, and the permission resolver are Postgres-only, and the
  * main suite disables search before any of it executes there.
  */
-class DocumentSearchPostgresTest {
-
-    private static Connection sharedConnection;
-    private static String schema;
-    private static String url;
-    private static String username;
-    private static String password;
-
-    private Connection connection;
-    private NamedParameterJdbcTemplate jdbc;
-    private DocumentSearchRepository repository;
-    private UUID workspaceId;
-    private UUID ownerId;
-    private UUID readerId;
-
-    @BeforeAll
-    static void migrate() {
-        url = PostgresTestSupport.resolveUrl();
-        username = PostgresTestSupport.resolveUsername();
-        password = PostgresTestSupport.resolvePassword();
-        schema = "pgtest_search_" + UUID.randomUUID().toString().replace("-", "");
-
-        Flyway.configure()
-                .dataSource(url, username, password)
-                .schemas(schema)
-                .defaultSchema(schema)
-                .createSchemas(true)
-                .locations("classpath:db/migration")
-                .load()
-                .migrate();
-
-        sharedConnection = PostgresTestSupport.connect(url, username, password);
-    }
-
-    @AfterAll
-    static void dropSchema() throws Exception {
-        if (sharedConnection == null || sharedConnection.isClosed()) {
-            return;
-        }
-        try (Statement stmt = sharedConnection.createStatement()) {
-            stmt.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
-        } finally {
-            sharedConnection.close();
-        }
-    }
-
-    @BeforeEach
-    void setUp() throws Exception {
-        connection = PostgresTestSupport.connect(url, username, password);
-        try (Statement stmt = connection.createStatement()) {
-            // public keeps the unaccent extension visible when a previous migration
-            // installed it database-wide instead of in this throwaway schema.
-            stmt.execute("SET search_path TO " + schema + ", public");
-            stmt.execute("TRUNCATE TABLE workspaces, users CASCADE");
-        }
-        workspaceId = insertWorkspace();
-        ownerId = insertMember("OWNER");
-        readerId = insertMember("MEMBER");
-        jdbc = new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection, true));
-        repository = new DocumentSearchRepository(jdbc, new SearchProperties());
-    }
-
-    @AfterEach
-    void tearDown() throws Exception {
-        if (connection != null && !connection.isClosed()) {
-            connection.close();
-        }
-    }
+class DocumentSearchPostgresTest extends AbstractDocumentSearchPostgresTest {
 
     @Test
     void ranksTitleMatchesAboveBodyMatchesAndMarksSnippets() throws Exception {
@@ -106,8 +31,8 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(titleDocument, "", false, now(), now());
         repository.upsertContent(bodyDocument, "Authentication is configured here.", false, now(), now());
 
-        List<DocumentSearchRepository.SearchRow> rows =
-                repository.search(workspaceId, ownerId, "authentication", "authentication:*", 10, 0);
+        List<DocumentSearchRepository.SearchRow> rows = repository.search(
+                workspaceId, ownerId, "authentication", "authentication:*", SearchFilters.DEFAULT, 10, 0);
 
         assertThat(rows)
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
@@ -120,12 +45,12 @@ class DocumentSearchPostgresTest {
     void searchesLiveTitlesBeforeTheProjectionExists() throws Exception {
         UUID documentId = insertDocument(ownerId, "Andrew guide");
 
-        assertThat(repository.search(workspaceId, ownerId, "Andrew", "Andrew:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "Andrew", "Andrew:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(documentId);
-        assertThat(repository.search(workspaceId, readerId, "Andrew", "Andrew:*", 10, 0))
+        assertThat(repository.search(workspaceId, readerId, "Andrew", "Andrew:*", SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
-        assertThat(repository.search(UUID.randomUUID(), ownerId, "Andrew", "Andrew:*", 10, 0))
+        assertThat(repository.search(UUID.randomUUID(), ownerId, "Andrew", "Andrew:*", SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
     }
 
@@ -137,7 +62,7 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(bodyDocument, "Android configuration", false, now(), now());
 
         for (String query : List.of("a", "an", "and")) {
-            assertThat(repository.search(workspaceId, ownerId, query, query + ":*", 10, 0))
+            assertThat(repository.search(workspaceId, ownerId, query, query + ":*", SearchFilters.DEFAULT, 10, 0))
                     .extracting(DocumentSearchRepository.SearchRow::documentId)
                     .containsExactly(titleDocument, bodyDocument);
         }
@@ -150,14 +75,14 @@ class DocumentSearchPostgresTest {
         UUID percentDocument = insertDocument(ownerId, "% complete");
         insertDocument(ownerId, "100% complete");
 
-        assertThat(repository.search(workspaceId, ownerId, "#", null, 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "#", null, SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(symbolDocument);
-        assertThat(repository.search(workspaceId, ownerId, "🚀", null, 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "🚀", null, SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(emojiDocument);
         // The pattern is a literal prefix, not a wildcard: "%%" would return every title.
-        assertThat(repository.search(workspaceId, ownerId, "%", null, 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "%", null, SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(percentDocument);
     }
@@ -168,7 +93,8 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(documentId, "Banana bread", false, now(), now());
 
         // "an" is a prefix of "analytics"/"android" but never an infix of "banana".
-        assertThat(repository.search(workspaceId, ownerId, "an", "an:*", 10, 0)).isEmpty();
+        assertThat(repository.search(workspaceId, ownerId, "an", "an:*", SearchFilters.DEFAULT, 10, 0))
+                .isEmpty();
     }
 
     @Test
@@ -183,7 +109,7 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(exactBody, "cat", false, now(), now());
         repository.upsertContent(bodyPrefix, "catalog", false, now(), now());
 
-        assertThat(repository.search(workspaceId, ownerId, "cat", "cat:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "cat", "cat:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(exactTitle, titlePrefix, exactBody, bodyPrefix);
     }
@@ -194,11 +120,11 @@ class DocumentSearchPostgresTest {
         UUID analytics = insertDocument(ownerId, "Analytics");
         UUID android = insertDocument(ownerId, "Android");
 
-        assertThat(repository.search(workspaceId, ownerId, "an", "an:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "an", "an:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactlyInAnyOrder(exactTitle, analytics, android);
         assertThat(repository
-                        .search(workspaceId, ownerId, "an", "an:*", 10, 0)
+                        .search(workspaceId, ownerId, "an", "an:*", SearchFilters.DEFAULT, 10, 0)
                         .get(0)
                         .documentId())
                 .isEqualTo(exactTitle);
@@ -211,7 +137,7 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(exactFirstToken, "", false, now(), now());
         repository.upsertContent(prefixFirstToken, "", false, now(), now());
 
-        assertThat(repository.search(workspaceId, ownerId, "auth flow", "auth & flow:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "auth flow", "auth & flow:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(exactFirstToken);
     }
@@ -221,11 +147,11 @@ class DocumentSearchPostgresTest {
         UUID documentId = insertDocument(ownerId, "Andrew guide");
         repository.upsertTitle(documentId);
 
-        assertThat(repository.search(workspaceId, ownerId, "Andrew -guide", null, 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "Andrew -guide", null, SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
         jdbc.update(
                 "UPDATE documents SET deleted_at = now() WHERE id = :id", new MapSqlParameterSource("id", documentId));
-        assertThat(repository.search(workspaceId, ownerId, "Andrew", "Andrew:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "Andrew", "Andrew:*", SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
     }
 
@@ -234,13 +160,13 @@ class DocumentSearchPostgresTest {
         UUID documentId = insertDocument(ownerId, "Quarterly plan");
         repository.upsertContent(documentId, "", false, now(), now());
 
-        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", 10, 0))
+        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
 
         grant(documentId, readerId, "VIEW");
 
         // No second index write: the same rows now resolve for the new reader.
-        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", 10, 0))
+        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(documentId);
     }
@@ -251,7 +177,7 @@ class DocumentSearchPostgresTest {
         repository.upsertContent(trashed, "", false, now(), now());
         jdbc.update("UPDATE documents SET deleted_at = now() WHERE id = :id", new MapSqlParameterSource("id", trashed));
 
-        assertThat(repository.search(workspaceId, ownerId, "budget", "budget:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "budget", "budget:*", SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
     }
 
@@ -329,10 +255,10 @@ class DocumentSearchPostgresTest {
             connection.commit();
 
             assertThat(storedContent(documentId)).isEqualTo("body text");
-            assertThat(repository.search(workspaceId, ownerId, "renamed", "renamed:*", 10, 0))
+            assertThat(repository.search(workspaceId, ownerId, "renamed", "renamed:*", SearchFilters.DEFAULT, 10, 0))
                     .extracting(DocumentSearchRepository.SearchRow::documentId)
                     .containsExactly(documentId);
-            assertThat(repository.search(workspaceId, ownerId, "old title", null, 10, 0))
+            assertThat(repository.search(workspaceId, ownerId, "old title", null, SearchFilters.DEFAULT, 10, 0))
                     .isEmpty();
         } finally {
             connection.rollback();
@@ -351,10 +277,10 @@ class DocumentSearchPostgresTest {
         repository.upsertTitle(documentId);
 
         assertThat(storedContent(documentId)).isEqualTo("body text");
-        assertThat(repository.search(workspaceId, ownerId, "renamed", "renamed:*", 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "renamed", "renamed:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(documentId);
-        assertThat(repository.search(workspaceId, ownerId, "old title", null, 10, 0))
+        assertThat(repository.search(workspaceId, ownerId, "old title", null, SearchFilters.DEFAULT, 10, 0))
                 .isEmpty();
     }
 
@@ -375,7 +301,7 @@ class DocumentSearchPostgresTest {
                 new MapSqlParameterSource("id", shared));
         grant(shared, readerId, "VIEW");
 
-        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", 10, 0))
+        assertThat(repository.search(workspaceId, readerId, "quarterly", "quarterly:*", SearchFilters.DEFAULT, 10, 0))
                 .extracting(DocumentSearchRepository.SearchRow::documentId)
                 .containsExactly(shared);
     }
@@ -530,82 +456,5 @@ class DocumentSearchPostgresTest {
 
     private static OffsetDateTime verifiedBefore() {
         return OffsetDateTime.now(ZoneOffset.UTC).minus(Duration.ofHours(24));
-    }
-
-    private static OffsetDateTime now() {
-        return OffsetDateTime.now(ZoneOffset.UTC);
-    }
-
-    private static OffsetDateTime instant(String value) {
-        return OffsetDateTime.parse(value);
-    }
-
-    private UUID insertWorkspace() throws SQLException {
-        UUID id = UUID.randomUUID();
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, 'NextDocs', now(), now())")) {
-            stmt.setObject(1, id);
-            stmt.executeUpdate();
-        }
-        return id;
-    }
-
-    private UUID insertMember(String role) throws SQLException {
-        UUID id = UUID.randomUUID();
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at) "
-                        + "VALUES (?, ?, 'hash', 'Test User', now(), now())")) {
-            stmt.setObject(1, id);
-            stmt.setString(2, "pgtest-" + id + "@example.com");
-            stmt.executeUpdate();
-        }
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, now())")) {
-            stmt.setObject(1, workspaceId);
-            stmt.setObject(2, id);
-            stmt.setString(3, role);
-            stmt.executeUpdate();
-        }
-        return id;
-    }
-
-    private UUID insertDocument(UUID creatorId, String title) throws SQLException {
-        UUID id = UUID.randomUUID();
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "INSERT INTO documents (id, created_by, workspace_id, title, general_access_mode, link_access_level, "
-                        + "link_inherit_blocked, deleted_at, created_at, updated_at) "
-                        + "VALUES (?, ?, ?, ?, 'RESTRICTED', 'VIEW', FALSE, NULL, now(), now())")) {
-            stmt.setObject(1, id);
-            stmt.setObject(2, creatorId);
-            stmt.setObject(3, workspaceId);
-            stmt.setString(4, title);
-            stmt.executeUpdate();
-        }
-        // The creator owns a standalone root through a grant row, not the old column.
-        jdbc.update(
-                "INSERT INTO access_grants (workspace_id, document_id, user_id, effect, access_level) "
-                        + "VALUES (:workspaceId, :documentId, :userId, 'ALLOW', 'OWNER')",
-                new MapSqlParameterSource(Map.of("workspaceId", workspaceId, "documentId", id, "userId", creatorId)));
-        return id;
-    }
-
-    private void setParent(UUID documentId, UUID parentId) {
-        // chk_documents_sibling_order requires a sort key for any nested document.
-        jdbc.update(
-                "UPDATE documents SET parent_id = :parent,"
-                        + " sibling_order_key = to_char(now() AT TIME ZONE 'UTC', "
-                        + "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') WHERE id = :id",
-                new MapSqlParameterSource(Map.of("parent", parentId, "id", documentId)));
-    }
-
-    private void grant(UUID documentId, UUID userId, String level) {
-        jdbc.update(
-                "INSERT INTO access_grants (workspace_id, document_id, user_id, effect, access_level) "
-                        + "VALUES (:workspaceId, :documentId, :userId, 'ALLOW', :level)",
-                new MapSqlParameterSource(Map.of(
-                        "workspaceId", workspaceId,
-                        "documentId", documentId,
-                        "userId", userId,
-                        "level", level)));
     }
 }

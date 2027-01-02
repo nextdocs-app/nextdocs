@@ -43,4 +43,16 @@ class SearchQueriesTest {
         assertThat(SearchQueries.likePrefix("50%")).isEqualTo("50\\%%");
         assertThat(SearchQueries.likePrefix("auth")).isEqualTo("auth%");
     }
+
+    @Test
+    void titlePrefixCoversTypingAndSingleLiteralsOnly() {
+        assertThat(SearchQueries.titlePrefix("Auth", "auth:*")).isEqualTo("auth%");
+        assertThat(SearchQueries.titlePrefix("#", null)).isEqualTo("#%");
+        assertThat(SearchQueries.titlePrefix("🚀", null)).isEqualTo("🚀%");
+        assertThat(SearchQueries.titlePrefix("%", null)).isEqualTo("\\%%");
+        assertThat(SearchQueries.titlePrefix("\"auth\"", null)).isNull();
+        assertThat(SearchQueries.titlePrefix("'", null)).isNull();
+        assertThat(SearchQueries.titlePrefix("-", null)).isNull();
+        assertThat(SearchQueries.titlePrefix("auth -draft", null)).isNull();
+    }
 }

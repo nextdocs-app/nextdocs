@@ -14,4 +14,7 @@ public record SearchResponse(
         boolean hasMore,
 
         @Schema(description = "Offset to request next when hasMore")
-        int nextOffset) {}
+        int nextOffset,
+
+        @Schema(description = "Whether the server honored the filters sent with the request; absent on older servers")
+        boolean filtersApplied) {}

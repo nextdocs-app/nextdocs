@@ -144,7 +144,20 @@ public class PermissionService {
      */
     @Transactional(readOnly = true)
     public Map<UUID, DocumentAccessLevel> resolveIdentityAccessBatch(UUID userId, Collection<UUID> documentIds) {
-        return resolveBatch(documentIds, ids -> documentRepository.resolveIdentityAccessBatch(userId, joinIds(ids)));
+        return resolveIdentityAccessBatch(userId, documentIds, () -> {});
+    }
+
+    /**
+     * Variant used by search's shared request deadline: invokes {@code beforeStatement}
+     * before every chunk query so each statement gets the remaining budget.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, DocumentAccessLevel> resolveIdentityAccessBatch(
+            UUID userId, Collection<UUID> documentIds, Runnable beforeStatement) {
+        return resolveBatch(
+                documentIds,
+                ids -> documentRepository.resolveIdentityAccessBatch(userId, joinIds(ids)),
+                beforeStatement);
     }
 
     /**
@@ -200,6 +213,11 @@ public class PermissionService {
      */
     private Map<UUID, DocumentAccessLevel> resolveBatch(
             Collection<UUID> documentIds, Function<List<UUID>, List<Object[]>> query) {
+        return resolveBatch(documentIds, query, () -> {});
+    }
+
+    private Map<UUID, DocumentAccessLevel> resolveBatch(
+            Collection<UUID> documentIds, Function<List<UUID>, List<Object[]>> query, Runnable beforeStatement) {
         if (documentIds == null || documentIds.isEmpty()) {
             return Map.of();
         }
@@ -214,7 +232,9 @@ public class PermissionService {
         Map<UUID, DocumentAccessLevel> result = new HashMap<>();
         for (int start = 0; start < ids.size(); start += MAX_BATCH_SIZE) {
             List<UUID> chunk = ids.subList(start, Math.min(start + MAX_BATCH_SIZE, ids.size()));
-            for (Object[] row : query.apply(chunk)) {
+            beforeStatement.run();
+            List<Object[]> rows = query.apply(chunk);
+            for (Object[] row : rows) {
                 if (row[0] != null && row[1] != null) {
                     UUID docId = toUuid(row[0]);
                     DocumentAccessLevel level = DocumentAccessLevel.valueOf(row[1].toString());
