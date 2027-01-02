@@ -131,6 +131,7 @@ class DocumentSharingServicesTest {
                 workspaceRepository);
         settingsService = new DocumentSharingSettingsService(
                 documentRepository,
+                workspaceRepository,
                 accessGrantRepository,
                 permissionService,
                 auditService,
@@ -1373,6 +1374,33 @@ class DocumentSharingServicesTest {
         assertEquals(DocumentGeneralAccessMode.ANYONE_WITH_LINK, updateResponse.generalAccessMode());
         assertEquals(DocumentAccessLevel.EDIT, updateResponse.linkAccessLevel());
         assertTrue(updateResponse.hasActiveLink());
+    }
+
+    @Test
+    void updateSharingSettings_locksWorkspaceThenDocumentBeforeAuthorization() {
+        UUID actorId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID workspaceId = UUID.randomUUID();
+        Document document = Document.builder()
+                .id(documentId)
+                .generalAccessMode(DocumentGeneralAccessMode.RESTRICTED)
+                .linkAccessLevel(DocumentAccessLevel.VIEW)
+                .build();
+
+        when(documentRepository.findWorkspaceIdById(documentId)).thenReturn(Optional.of(workspaceId));
+        when(documentRepository.findByIdForOwnershipUpdate(documentId)).thenReturn(Optional.of(document));
+        when(permissionService.requireSharingAdminAccess(actorId, documentId)).thenReturn(document);
+
+        settingsService.updateSharingSettings(
+                actorId,
+                documentId,
+                new SharingSettingsUpdateRequest(DocumentGeneralAccessMode.RESTRICTED, null, null));
+
+        var inOrder = Mockito.inOrder(documentRepository, workspaceRepository, permissionService);
+        inOrder.verify(documentRepository).findWorkspaceIdById(documentId);
+        inOrder.verify(workspaceRepository).findByIdForUpdate(workspaceId);
+        inOrder.verify(documentRepository).findByIdForOwnershipUpdate(documentId);
+        inOrder.verify(permissionService).requireSharingAdminAccess(actorId, documentId);
     }
 
     @Test

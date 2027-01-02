@@ -341,6 +341,75 @@ class DocumentServiceIconCoverTest {
     }
 
     @Test
+    void update_loadsDocumentUnderRowLockBeforeAuthorization() {
+        UUID userId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        Document document = activeDoc(userId, documentId);
+
+        when(documentRepository.findByIdForOwnershipUpdate(documentId)).thenReturn(Optional.of(document));
+        when(permissionService.resolveAccess(userId, documentId)).thenReturn(DocumentAccessLevel.EDIT);
+        when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DocumentResponse response = documentService.update(
+                userId,
+                documentId,
+                new DocumentUpdateRequest(
+                        null,
+                        new PageIconRequest("EMOJI", "📌"),
+                        new DocumentCoverRequest("LINK", "https://example.com/c.png", 0.25),
+                        null));
+
+        var inOrder = org.mockito.Mockito.inOrder(documentRepository, permissionService);
+        inOrder.verify(documentRepository).findByIdForOwnershipUpdate(documentId);
+        inOrder.verify(permissionService).resolveAccess(userId, documentId);
+        verify(documentRepository, never()).findById(documentId);
+        assertEquals(new DocumentIconResponse("emoji", "📌"), response.icon());
+        assertEquals(new DocumentCoverResponse("link", "https://example.com/c.png", 0.25), response.cover());
+    }
+
+    @Test
+    void updatePublic_loadsDocumentUnderRowLockBeforeAuthorization() {
+        UUID documentId = UUID.randomUUID();
+        Document document = activeDoc(UUID.randomUUID(), documentId);
+
+        when(documentRepository.findByIdForOwnershipUpdate(documentId)).thenReturn(Optional.of(document));
+        when(permissionService.resolvePublicAccess(documentId)).thenReturn(DocumentAccessLevel.EDIT);
+        when(documentRepository.save(any(Document.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        DocumentResponse response = documentService.updatePublic(
+                documentId,
+                new DocumentUpdateRequest(
+                        null,
+                        new PageIconRequest("EMOJI", "🚀"),
+                        new DocumentCoverRequest("LINK", "https://example.com/c.gif", null),
+                        null));
+
+        var inOrder = org.mockito.Mockito.inOrder(documentRepository, permissionService);
+        inOrder.verify(documentRepository).findByIdForOwnershipUpdate(documentId);
+        inOrder.verify(permissionService).resolvePublicAccess(documentId);
+        verify(documentRepository, never()).findByIdAndDeletedAtIsNull(documentId);
+        assertEquals(new DocumentIconResponse("emoji", "🚀"), response.icon());
+        assertEquals(new DocumentCoverResponse("link", "https://example.com/c.gif", 0.5), response.cover());
+    }
+
+    @Test
+    void updatePublic_lockedTrashedDocument_throwsNotFoundWithoutFallback() {
+        UUID documentId = UUID.randomUUID();
+        Document document = activeDoc(UUID.randomUUID(), documentId);
+        document.setDeletedAt(OffsetDateTime.now(ZoneOffset.UTC));
+
+        when(documentRepository.findByIdForOwnershipUpdate(documentId)).thenReturn(Optional.of(document));
+
+        ApiException ex = assertThrows(
+                ApiException.class,
+                () -> documentService.updatePublic(documentId, new DocumentUpdateRequest("Nope", null, null, null)));
+
+        assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+        verify(documentRepository, never()).findByIdAndDeletedAtIsNull(documentId);
+        verify(permissionService, never()).resolvePublicAccess(documentId);
+    }
+
+    @Test
     void create_defaultsPageWidthToDefaultAndHonorsExplicitValue() {
         UUID userId = UUID.randomUUID();
         when(userRepository.findById(userId)).thenReturn(Optional.of(owner(userId)));
