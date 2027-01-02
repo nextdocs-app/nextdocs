@@ -50,7 +50,7 @@ EXPOSE 1234
 # window in which a stop waits for SIGKILL. Both steps are idempotent and short,
 # and the drain path only matters once the server is accepting sockets, so the
 # window is accepted rather than adding an init binary to the runtime image.
-CMD ["sh", "-c", "node ./init-yhub-db.mjs && node ./node_modules/@y/hub/bin/init-db.js && exec node dist/main.js"]
+CMD ["sh", "-c", "node ./init-yhub-db.mjs && YHUB_POSTGRES_URL=\"${YHUB_POSTGRES_URL:-$POSTGRES}\" node ./node_modules/@y/hub/bin/init-db.js && exec node dist/main.js"]
 # Nothing in the runtime image needs to write, so it does not run as root.
 # The init steps only read; @y/hub/init-db.js needs no filesystem writes either.
 USER node

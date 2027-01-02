@@ -106,7 +106,7 @@ jobs:
         run: |
           PGPASSWORD=nextdocs psql -h 127.0.0.1 -U nextdocs -d postgres -c 'CREATE DATABASE nextdocs_e2e;'
           PGPASSWORD=nextdocs psql -h 127.0.0.1 -U nextdocs -d postgres -c 'CREATE DATABASE nextdocs_e2e_yhub;'
-          node realtime/node_modules/@y/hub/bin/init-db.js
+          YHUB_POSTGRES_URL="$POSTGRES" node realtime/node_modules/@y/hub/bin/init-db.js
 
       - name: Cache Playwright browsers
         id: playwright-cache

@@ -1,9 +1,10 @@
 import React from 'react';
 import { render } from '@testing-library/react';
 import { CustomSideMenu, SIDE_MENU_FLOATING_OPTIONS } from '@/components/editor/SideMenu';
-import { useExtensionState } from '@blocknote/react';
+import { useBlockNoteEditor, useExtensionState } from '@blocknote/react';
 
 jest.mock('@blocknote/react', () => ({
+  useBlockNoteEditor: jest.fn(),
   useExtensionState: jest.fn(),
   AddBlockButton: () => <button data-testid="add-block-button">Add</button>,
   DragHandleButton: () => <button data-testid="drag-handle-button">Drag</button>,
@@ -14,23 +15,26 @@ jest.mock('@blocknote/core/extensions', () => ({
 }));
 
 describe('CustomSideMenu', () => {
+  const mockUseBlockNoteEditor = useBlockNoteEditor as jest.Mock;
   const mockUseExtensionState = useExtensionState as jest.Mock;
+  let mockGetBlock: jest.Mock;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetBlock = jest.fn();
+    mockUseBlockNoteEditor.mockReturnValue({ getBlock: mockGetBlock });
   });
 
-  it('renders heading attributes with data-block-type and data-level', () => {
+  function mockActiveBlock(block: { id: string; type: string; props: Record<string, unknown> }) {
+    mockGetBlock.mockImplementation((id: string) => (id === block.id ? block : undefined));
     mockUseExtensionState.mockImplementation((_ext, options) => {
-      const state = {
-        block: {
-          id: 'heading-1',
-          type: 'heading',
-          props: { level: 1 },
-        },
-      };
+      const state = { blockId: block.id };
       return options?.selector ? options.selector(state) : state;
     });
+  }
+
+  it('renders heading attributes with data-block-type and data-level', () => {
+    mockActiveBlock({ id: 'heading-1', type: 'heading', props: { level: 1 } });
 
     const { container } = render(<CustomSideMenu />);
     const menu = container.querySelector('.bn-side-menu');
@@ -43,16 +47,7 @@ describe('CustomSideMenu', () => {
   });
 
   it('renders paragraph attributes without data-level', () => {
-    mockUseExtensionState.mockImplementation((_ext, options) => {
-      const state = {
-        block: {
-          id: 'p-1',
-          type: 'paragraph',
-          props: {},
-        },
-      };
-      return options?.selector ? options.selector(state) : state;
-    });
+    mockActiveBlock({ id: 'p-1', type: 'paragraph', props: {} });
 
     const { container } = render(<CustomSideMenu />);
     const menu = container.querySelector('.bn-side-menu');
@@ -66,16 +61,7 @@ describe('CustomSideMenu', () => {
     const types = ['codeBlock', 'checkListItem', 'table', 'divider', 'alert'];
 
     for (const type of types) {
-      mockUseExtensionState.mockImplementation((_ext, options) => {
-        const state = {
-          block: {
-            id: `${type}-1`,
-            type,
-            props: {},
-          },
-        };
-        return options?.selector ? options.selector(state) : state;
-      });
+      mockActiveBlock({ id: `${type}-1`, type, props: {} });
 
       const { container } = render(<CustomSideMenu />);
       const menu = container.querySelector('.bn-side-menu');
@@ -85,16 +71,7 @@ describe('CustomSideMenu', () => {
   });
 
   it('renders children when provided instead of default buttons', () => {
-    mockUseExtensionState.mockImplementation((_ext, options) => {
-      const state = {
-        block: {
-          id: 'p-1',
-          type: 'paragraph',
-          props: {},
-        },
-      };
-      return options?.selector ? options.selector(state) : state;
-    });
+    mockActiveBlock({ id: 'p-1', type: 'paragraph', props: {} });
 
     const { getByTestId, queryByTestId } = render(
       <CustomSideMenu>

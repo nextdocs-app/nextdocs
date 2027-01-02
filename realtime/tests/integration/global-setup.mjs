@@ -39,7 +39,7 @@ function assertTcpReachable(host, port, name) {
 function runNode(script) {
   const result = spawnSync(process.execPath, [script], {
     cwd: REALTIME_DIR,
-    env: { ...process.env, POSTGRES: POSTGRES_URL },
+    env: { ...process.env, POSTGRES: POSTGRES_URL, YHUB_POSTGRES_URL: POSTGRES_URL },
     encoding: 'utf8',
   });
   if (result.status !== 0) {

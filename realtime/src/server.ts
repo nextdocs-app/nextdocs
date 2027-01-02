@@ -1,7 +1,14 @@
-import { createYHub, createAuthPlugin, createApiEndpoint, apiError } from '@y/hub';
+import {
+  createYHub,
+  createAuthPlugin,
+  createApiEndpoint,
+  apiError,
+  logger as yhubLogger,
+} from '@y/hub';
 import {
   ORG,
   PORT,
+  LOG_LEVEL,
   REDIS_URL,
   REDIS_PREFIX,
   POSTGRES_URL,
@@ -68,7 +75,7 @@ const authCallbacks = buildAuthCallbacks({
 });
 
 /**
- * Yhub 0.11 instantiates this class with itself at startup and asks it for the
+ * Yhub 0.12 instantiates this class with itself at startup and asks it for the
  * permissions of a whole list of resources; the callbacks already hold everything
  * the decisions need, so they ignore the instance.
  */
@@ -226,12 +233,14 @@ export interface RunningServer {
 }
 
 export async function createServer(): Promise<RunningServer> {
+  // Yhub 0.12 reads no environment variables, so forward LOG_LEVEL explicitly.
+  yhubLogger.level = LOG_LEVEL;
+
   const yhub = await createYHub({
     auth: AuthPlugin,
     redis: {
       url: REDIS_URL,
       prefix: REDIS_PREFIX,
-      taskDebounce: 10000,
     },
     postgres: POSTGRES_URL,
     persistence: [],
@@ -243,6 +252,7 @@ export async function createServer(): Promise<RunningServer> {
       maxDocSize: MAX_DOC_SIZE_BYTES,
     },
     worker: {
+      taskDebounce: 10000,
       taskConcurrency: 5,
       events: {
         docUpdate: ({

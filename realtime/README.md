@@ -1,6 +1,6 @@
 # NextDocs Realtime Server
 
-Yjs collaboration server for NextDocs, built on [Yhub](https://github.com/yjs/yhub) 0.10.
+Yjs collaboration server for NextDocs, built on [Yhub](https://github.com/yjs/yhub) 0.12.
 The API owns identities and permissions; this service owns the CRDT stream and enforces
 the permissions the API reports.
 
@@ -17,11 +17,36 @@ Yhub stores its document stream in a **separate Postgres database** (`nextdocs_y
 Its schema is created by the only DDL path in the package:
 
 ```bash
-POSTGRES=postgres://nextdocs:nextdocs@localhost:5433/nextdocs_yhub \
+YHUB_POSTGRES_URL=postgres://nextdocs:nextdocs@localhost:5433/nextdocs_yhub \
   node realtime/node_modules/@y/hub/bin/init-db.js
 ```
 
 `./nd dev` and the Docker image run this for you. It is idempotent.
+
+### Upgrading from 0.11 to 0.12
+
+Yhub 0.12 requires **Node 26** and **Redis 7.0+ (or Valkey 7.2+) with RESP3** (sharded
+pub/sub). NextDocs' server still reads `POSTGRES`, `REDIS`, `REDIS_PREFIX`, `CORS_ORIGIN`,
+and `LOG_LEVEL` (and forwards `YHUB_POSTGRES_URL` to `@y/hub/bin/init-db.js`), while
+Yhub's own CLI scripts require `YHUB_*` environment variables.
+
+The Redis key layout changed (version `2`, tracked in `<prefix>:layout:{orgs}`), so 0.12
+refuses to start on unmigrated 0.11 keys. This cutover is stop-the-world:
+
+1. Stop every 0.11 realtime server and worker. (For lower migration risk with longer
+   downtime, stop servers first, wait until `XLEN <prefix>:worker` returns `0` so 0.11
+   workers persist active streams, then stop the workers.)
+2. Take a Redis snapshot (e.g. `BGSAVE`) so you can roll back if migration fails; any
+   unpersisted updates exist only in Redis.
+3. Run the migration script once per prefix:
+   ```bash
+   YHUB_REDIS_URL=redis://localhost:6379 YHUB_REDIS_PREFIX=yhub \
+     node realtime/node_modules/@y/hub/bin/migrate-redis.js
+   ```
+   It exits `0` on success (and `1` on key conflicts if 0.12 was started prematurely).
+   Re-running is safe.
+4. Start the 0.12 realtime server. No Postgres data migration is needed; re-run
+   `init-db.js` to ensure the latest indexes exist (`./nd` and the Docker image do this).
 
 ## Configuration
 

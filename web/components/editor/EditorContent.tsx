@@ -15,7 +15,6 @@ import {
 } from '@blocknote/core/y';
 import { en } from '@blocknote/core/locales';
 import {
-  AddCommentButton,
   BasicTextStyleButton,
   BlockTypeSelect,
   blockTypeSelectItems,
@@ -24,11 +23,8 @@ import {
   FileCaptionButton,
   FileDeleteButton,
   FileDownloadButton,
-  FilePreviewButton,
   FileRenameButton,
   FileReplaceButton,
-  FloatingComposerController,
-  FloatingThreadController,
   FormattingToolbar,
   FormattingToolbarController,
   getDefaultReactSlashMenuItems,
@@ -41,6 +37,11 @@ import {
   UnnestBlockButton,
   useCreateBlockNote,
 } from '@blocknote/react';
+import {
+  AddCommentButton,
+  FloatingComposerController,
+  FloatingThreadController,
+} from '@blocknote/react/comments';
 import { ShadCNDefaultComponents, type ShadCNComponents } from '@blocknote/shadcn';
 import { VersioningSidebar } from '@blocknote/react/versioning';
 import '@blocknote/shadcn/style.css';
@@ -889,7 +890,6 @@ export function EditorContent({
       <FileRenameButton key="fileRenameButton" />,
       <FileDeleteButton key="fileDeleteButton" />,
       <FileDownloadButton key="fileDownloadButton" />,
-      <FilePreviewButton key="filePreviewButton" />,
       <BasicTextStyleButton basicTextStyle="bold" key="boldStyleButton" />,
       <BasicTextStyleButton basicTextStyle="italic" key="italicStyleButton" />,
       <BasicTextStyleButton basicTextStyle="underline" key="underlineStyleButton" />,

@@ -123,12 +123,15 @@ function yhubInitializerPath() {
 
 function ensureYhubSchema(local = false) {
   const initScript = yhubInitializerPath();
+  const postgresUrl = local ? localYhubPostgresUrl() : yhubPostgresUrl();
   const result = spawnSync(process.execPath, [initScript], {
     cwd: ROOT,
     stdio: 'pipe',
     env: {
       ...process.env,
-      POSTGRES: local ? localYhubPostgresUrl() : yhubPostgresUrl(),
+      POSTGRES: postgresUrl,
+      // @y/hub 0.12's bin/init-db.js reads YHUB_POSTGRES_URL rather than POSTGRES.
+      YHUB_POSTGRES_URL: postgresUrl,
     },
   });
   if (result.status !== 0) {

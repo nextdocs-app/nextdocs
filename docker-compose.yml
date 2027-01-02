@@ -159,6 +159,8 @@ services:
       target: builder
     environment:
       - POSTGRES=${POSTGRES:-postgres://${POSTGRES_USER:-nextdocs}:${POSTGRES_PASSWORD:-nextdocs}@postgres:5432/nextdocs_yhub}
+      # @y/hub 0.12's bin/init-db.js reads YHUB_POSTGRES_URL rather than POSTGRES.
+      - YHUB_POSTGRES_URL=${POSTGRES:-postgres://${POSTGRES_USER:-nextdocs}:${POSTGRES_PASSWORD:-nextdocs}@postgres:5432/nextdocs_yhub}
     command:
       - sh
       - -c
