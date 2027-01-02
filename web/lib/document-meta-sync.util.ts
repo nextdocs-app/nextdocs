@@ -2,15 +2,23 @@ import type * as Y from '@y/y';
 import { getYjsStringMap } from '@/lib/yjs.util';
 import { isConnectivityError, isUnauthorizedError } from '@/lib/cloud-connectivity.util';
 import type { DocumentAccessLevel } from '@/services/document.service';
+import type { DocumentPageWidth } from '@/types/document.types';
+
+export {
+  runDirectMetaWrite,
+  runDirectPageWidthWrite,
+  runReplayMetaWrite,
+} from '@/lib/document-meta-write-queue.util';
 
 // Yjs-shared document meta: the `meta` map carries the live title
-// (key `title`) and the page icon/cover JSON strings (keys `icon`/`cover`).
-// REST PATCH remains the durable source of truth for lists/trees; Yjs carries
-// the keystroke-instant cross-client update.
+// (key `title`), the page icon/cover JSON strings (keys `icon`/`cover`), and
+// the reading width preset (key `pageWidth`). REST PATCH remains the durable
+// source of truth for lists/trees; Yjs carries the instant cross-client update.
 export const YJS_META_MAP_KEY = 'meta';
 export const YJS_META_TITLE_KEY = 'title';
 export const YJS_META_ICON_KEY = 'icon';
 export const YJS_META_COVER_KEY = 'cover';
+export const YJS_META_PAGE_WIDTH_KEY = 'pageWidth';
 
 export interface MetaWriteRoute {
   canCloud: boolean;
@@ -62,6 +70,8 @@ export function determineMetaWriteRoute({
  * drift (the duplication between `updateMeta:1149` and `commitIconCover:1546`
  * that motivated it).
  */
+export type MetaWriteCallback = () => void | Promise<void>;
+
 export function persistMetaWrite({
   remoteWrite,
   mirrorRemote,
@@ -82,48 +92,29 @@ export function persistMetaWrite({
   /** IndexedDB mirror + local-changed emit for local/offline writes. */
   persistLocal: () => Promise<void>;
   /** Pending-sync counter bump for offline replay (authenticated only). */
-  queuePendingSync: () => void;
+  queuePendingSync: MetaWriteCallback;
   /**
    * Queues the icon/cover patch the counter-flagged replay has to send, for the
    * same two paths that bump the counter. Omitted by title writes, which the
    * queued meta already carries.
    */
-  queuePendingPatch?: () => void;
+  queuePendingPatch?: MetaWriteCallback;
   triggerBackoff: () => void;
   clearBackoff: () => void;
   /**
    * Runs after a direct PATCH lands, so the caller can reconcile a title queued by
    * an earlier failure: the saved value is now the durable one.
    */
-  onRemoteSuccess?: () => void;
+  onRemoteSuccess?: MetaWriteCallback;
   /** Guarded rollback — the caller captures the write seq. */
   rollback: () => void;
   /** Silent re-auth for a 401; the queued write replays with the new token. */
   refreshSession?: () => void;
   /** Scope for error logs (`metadata update` vs `page icon/cover update`). */
   logScope: string;
-}): void {
-  const persistPromise = remoteWrite
-    ? remoteWrite.then(async () => {
-        try {
-          await mirrorRemote();
-        } catch (cacheErr) {
-          console.warn(`Failed to mirror ${logScope} into local cache:`, cacheErr);
-        }
-      })
-    : persistLocal().then(() => {
-        queuePendingSync();
-        queuePendingPatch?.();
-      });
-
-  persistPromise
-    .then(() => {
-      if (remoteWrite) {
-        clearBackoff();
-        onRemoteSuccess?.();
-      }
-    })
-    .catch(async (err) => {
+}): Promise<boolean> {
+  const handleFailure = async (err: unknown): Promise<boolean> => {
+    try {
       if (remoteWrite && (isConnectivityError(err) || isUnauthorizedError(err))) {
         if (isUnauthorizedError(err)) {
           // The token expired mid-write. Keep the local edit and queue it for
@@ -135,18 +126,66 @@ export function persistMetaWrite({
 
         try {
           await persistLocal();
-          queuePendingSync();
-          queuePendingPatch?.();
-          return;
+          await queuePendingSync();
+          await queuePendingPatch?.();
+          return true;
         } catch (localErr) {
           console.error(`Failed to persist ${logScope}:`, localErr);
         }
       } else {
         console.error(`Failed to persist ${logScope}:`, err);
       }
+    } catch (handlerErr) {
+      console.error(`Failed to handle ${logScope} failure:`, handlerErr);
+    }
 
+    try {
       rollback();
-    });
+    } catch (rollbackErr) {
+      console.error(`Failed to rollback ${logScope}:`, rollbackErr);
+    }
+    return false;
+  };
+
+  const run = async (): Promise<boolean> => {
+    if (remoteWrite) {
+      try {
+        await remoteWrite;
+      } catch (err) {
+        return handleFailure(err);
+      }
+
+      try {
+        await mirrorRemote();
+      } catch (cacheErr) {
+        console.warn(`Failed to mirror ${logScope} into local cache:`, cacheErr);
+      }
+
+      try {
+        clearBackoff();
+        await onRemoteSuccess?.();
+      } catch (err) {
+        return handleFailure(err);
+      }
+      return true;
+    }
+
+    try {
+      await persistLocal();
+      await queuePendingSync();
+      await queuePendingPatch?.();
+      return true;
+    } catch (err) {
+      return handleFailure(err);
+    }
+  };
+
+  return run().catch((err) => {
+    // Last-resort guard: callers rely on this promise to settle so a failed
+    // write chain can never surface as an unhandled rejection.
+    console.error(`Failed to persist ${logScope}:`, err);
+    return false;
+  });
 }
 
 /**
@@ -185,8 +224,8 @@ export function mirrorTitleToYjs(
  */
 export function revertIconCoverInYjs(
   ydoc: Y.Doc | null,
-  prevIconJson: string | null,
-  prevCoverJson: string | null,
+  prevIconJson: string | null | undefined,
+  prevCoverJson: string | null | undefined,
   lastLocalIconRef: React.MutableRefObject<string | null | undefined>,
   lastLocalCoverRef: React.MutableRefObject<string | null | undefined>
 ): void {
@@ -200,8 +239,8 @@ export function revertIconCoverInYjs(
  */
 export function mirrorIconCoverToYjs(
   ydoc: Y.Doc | null,
-  iconJson: string | null,
-  coverJson: string | null,
+  iconJson: string | null | undefined,
+  coverJson: string | null | undefined,
   lastLocalIconRef: React.MutableRefObject<string | null | undefined>,
   lastLocalCoverRef: React.MutableRefObject<string | null | undefined>
 ): void {
@@ -210,25 +249,62 @@ export function mirrorIconCoverToYjs(
   }
   try {
     const metaMap = getYjsStringMap(ydoc, YJS_META_MAP_KEY);
-    if (iconJson === null) {
-      if (metaMap.has(YJS_META_ICON_KEY)) {
-        lastLocalIconRef.current = null;
-        metaMap.delete(YJS_META_ICON_KEY);
+    if (iconJson !== undefined) {
+      if (iconJson === null) {
+        if (metaMap.has(YJS_META_ICON_KEY)) {
+          lastLocalIconRef.current = null;
+          metaMap.delete(YJS_META_ICON_KEY);
+        }
+      } else if (metaMap.get(YJS_META_ICON_KEY) !== iconJson) {
+        lastLocalIconRef.current = iconJson;
+        metaMap.set(YJS_META_ICON_KEY, iconJson);
       }
-    } else if (metaMap.get(YJS_META_ICON_KEY) !== iconJson) {
-      lastLocalIconRef.current = iconJson;
-      metaMap.set(YJS_META_ICON_KEY, iconJson);
     }
-    if (coverJson === null) {
-      if (metaMap.has(YJS_META_COVER_KEY)) {
-        lastLocalCoverRef.current = null;
-        metaMap.delete(YJS_META_COVER_KEY);
+    if (coverJson !== undefined) {
+      if (coverJson === null) {
+        if (metaMap.has(YJS_META_COVER_KEY)) {
+          lastLocalCoverRef.current = null;
+          metaMap.delete(YJS_META_COVER_KEY);
+        }
+      } else if (metaMap.get(YJS_META_COVER_KEY) !== coverJson) {
+        lastLocalCoverRef.current = coverJson;
+        metaMap.set(YJS_META_COVER_KEY, coverJson);
       }
-    } else if (metaMap.get(YJS_META_COVER_KEY) !== coverJson) {
-      lastLocalCoverRef.current = coverJson;
-      metaMap.set(YJS_META_COVER_KEY, coverJson);
     }
   } catch (err) {
     console.warn('Failed to mirror page icon/cover into Yjs:', err);
   }
+}
+
+/**
+ * Mirrors the reading column width preset into the shared Yjs map for instant
+ * cross-client sync. Echo guard tracks the value written so the synchronous
+ * map observer ignores our own write.
+ */
+export function mirrorPageWidthToYjs(
+  ydoc: Y.Doc | null,
+  pageWidth: DocumentPageWidth,
+  lastLocalPageWidthRef: React.MutableRefObject<DocumentPageWidth | null>
+): void {
+  if (!ydoc) {
+    return;
+  }
+  try {
+    const metaMap = getYjsStringMap(ydoc, YJS_META_MAP_KEY);
+    if (metaMap.get(YJS_META_PAGE_WIDTH_KEY) !== pageWidth) {
+      lastLocalPageWidthRef.current = pageWidth;
+      metaMap.set(YJS_META_PAGE_WIDTH_KEY, pageWidth);
+    }
+  } catch (err) {
+    console.warn('Failed to mirror page width into Yjs:', err);
+  }
+}
+
+/** Reverts an optimistic page width mirror after the server rejects it. */
+export function revertPageWidthInYjs(
+  ydoc: Y.Doc | null,
+  prevPageWidth: DocumentPageWidth,
+  lastLocalPageWidthRef: React.MutableRefObject<DocumentPageWidth | null>
+): void {
+  mirrorPageWidthToYjs(ydoc, prevPageWidth, lastLocalPageWidthRef);
 }

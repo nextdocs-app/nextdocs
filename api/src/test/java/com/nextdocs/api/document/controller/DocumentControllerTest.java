@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.nextdocs.api.common.exception.ApiException;
 import com.nextdocs.api.common.exception.ErrorCode;
+import com.nextdocs.api.document.dto.request.DocumentCreateRequest;
 import com.nextdocs.api.document.dto.request.DocumentMoveRequest;
 import com.nextdocs.api.document.dto.request.DocumentUpdateRequest;
 import com.nextdocs.api.document.dto.response.DocumentBreadcrumbResponse;
@@ -21,6 +22,7 @@ import com.nextdocs.api.document.dto.response.DocumentIconResponse;
 import com.nextdocs.api.document.dto.response.DocumentResponse;
 import com.nextdocs.api.document.dto.response.DocumentViewerResponse;
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.document.service.DocumentService;
 import com.nextdocs.api.document.service.DocumentTreeService;
 import com.nextdocs.api.document.service.DocumentViewService;
@@ -563,6 +565,140 @@ class DocumentControllerTest {
     }
 
     @Test
+    void create_pageWidth_deserializesAndReturnsIt() throws Exception {
+        DocumentResponse response = DocumentResponse.withoutBranding(
+                documentId,
+                "Wide Doc",
+                null,
+                null,
+                false,
+                false,
+                DocumentAccessLevel.OWNER,
+                OffsetDateTime.now(),
+                OffsetDateTime.now(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                DocumentPageWidth.WIDE);
+
+        when(documentService.create(eq(userId), any()))
+                .thenReturn(new DocumentService.CreateDocumentResult(response, true));
+
+        mockMvc.perform(post("/api/v1/documents")
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {
+                          "title": "Wide Doc",
+                          "pageWidth": "WIDE"
+                        }
+                        """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.pageWidth").value("WIDE"));
+
+        ArgumentCaptor<DocumentCreateRequest> captor = ArgumentCaptor.forClass(DocumentCreateRequest.class);
+        verify(documentService).create(eq(userId), captor.capture());
+        assertEquals(DocumentPageWidth.WIDE, captor.getValue().pageWidth());
+    }
+
+    @Test
+    void update_pageWidth_deserializesAndReturnsIt() throws Exception {
+        DocumentResponse response = DocumentResponse.withoutBranding(
+                documentId,
+                "Doc",
+                null,
+                null,
+                false,
+                false,
+                DocumentAccessLevel.OWNER,
+                OffsetDateTime.now(),
+                OffsetDateTime.now(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                DocumentPageWidth.WIDE);
+
+        when(documentService.update(eq(userId), eq(documentId), any())).thenReturn(response);
+
+        mockMvc.perform(patch("/api/v1/documents/{id}", documentId)
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {
+                          "pageWidth": "WIDE"
+                        }
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.pageWidth").value("WIDE"));
+
+        ArgumentCaptor<DocumentUpdateRequest> captor = ArgumentCaptor.forClass(DocumentUpdateRequest.class);
+        verify(documentService).update(eq(userId), eq(documentId), captor.capture());
+        assertEquals(DocumentPageWidth.WIDE, captor.getValue().pageWidth());
+    }
+
+    @Test
+    void update_invalidPageWidth_returns400() throws Exception {
+        mockMvc.perform(patch("/api/v1/documents/{id}", documentId)
+                        .with(user(principal))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {
+                          "pageWidth": "GIANT"
+                        }
+                        """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void updatePublic_pageWidth_deserializesAndReturnsIt() throws Exception {
+        DocumentResponse response = DocumentResponse.withoutBranding(
+                documentId,
+                "Doc",
+                null,
+                null,
+                false,
+                false,
+                DocumentAccessLevel.EDIT,
+                OffsetDateTime.now(),
+                OffsetDateTime.now(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                DocumentPageWidth.FULL);
+
+        when(documentService.updatePublic(eq(documentId), any())).thenReturn(response);
+
+        mockMvc.perform(patch("/api/v1/documents/{id}/public", documentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                        {
+                          "pageWidth": "FULL"
+                        }
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.pageWidth").value("FULL"));
+
+        ArgumentCaptor<DocumentUpdateRequest> captor = ArgumentCaptor.forClass(DocumentUpdateRequest.class);
+        verify(documentService).updatePublic(eq(documentId), captor.capture());
+        assertEquals(DocumentPageWidth.FULL, captor.getValue().pageWidth());
+    }
+
+    @Test
     void getBreadcrumbs_success_returns200() throws Exception {
         UUID rootId = UUID.randomUUID();
         DocumentBreadcrumbResponse root = new DocumentBreadcrumbResponse(rootId, "Root Page", null, null);
@@ -599,6 +735,7 @@ class DocumentControllerTest {
                 null,
                 null,
                 null,
+                DocumentPageWidth.DEFAULT,
                 branding);
 
         when(documentService.getPublic(eq(documentId))).thenReturn(response);

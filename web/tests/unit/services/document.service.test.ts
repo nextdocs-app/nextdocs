@@ -188,6 +188,104 @@ describe('document.service', () => {
 
       consoleErrorSpy.mockRestore();
     });
+
+    it('should preserve unrelated metadata and stored state', async () => {
+      const yjsState = new Uint8Array([1, 3, 5]);
+      const storedDoc = {
+        id: 'test-id',
+        meta: {
+          title: 'Original',
+          icon: { type: 'emoji' as const, value: '📄' },
+          cover: { type: 'upload' as const, value: 'attachment-1', position: 0.25 },
+          pageWidth: 'DEFAULT' as const,
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-02T00:00:00.000Z',
+          deletedAt: '2024-01-03T00:00:00.000Z',
+        },
+        yjsState,
+        version: 4,
+        origin: 'public-link' as const,
+      };
+      await indexedDBService.saveDocument(storedDoc);
+
+      await documentService.updateMetadata('test-id', { pageWidth: 'WIDE' });
+
+      const stored = await indexedDBService.getDocument('test-id');
+      expect(stored?.meta.pageWidth).toBe('WIDE');
+      expect(stored?.meta.title).toBe('Original');
+      expect(stored?.meta.icon).toEqual(storedDoc.meta.icon);
+      expect(stored?.meta.cover).toEqual(storedDoc.meta.cover);
+      expect(stored?.meta.deletedAt).toBe('2024-01-03T00:00:00.000Z');
+      expect(stored?.yjsState).toEqual(yjsState);
+      expect(stored?.version).toBe(4);
+      expect(stored?.origin).toBe('public-link');
+    });
+
+    it('should clear fields explicitly set to undefined', async () => {
+      const storedDoc = {
+        id: 'test-id',
+        meta: {
+          title: 'Original',
+          icon: { type: 'emoji' as const, value: '📄' },
+          cover: { type: 'upload' as const, value: 'attachment-1', position: 0.25 },
+          createdAt: '2024-01-01T00:00:00.000Z',
+          updatedAt: '2024-01-02T00:00:00.000Z',
+          deletedAt: '2024-01-03T00:00:00.000Z',
+          purgeAt: '2024-02-03T00:00:00.000Z',
+        },
+        yjsState: new Uint8Array([7]),
+        version: 1,
+      };
+      await indexedDBService.saveDocument(storedDoc);
+
+      await documentService.updateMetadata('test-id', {
+        icon: undefined,
+        cover: undefined,
+        deletedAt: undefined,
+        purgeAt: undefined,
+      });
+
+      const stored = await indexedDBService.getDocument('test-id');
+      expect(stored?.meta.title).toBe('Original');
+      expect(stored?.meta).not.toHaveProperty('icon');
+      expect(stored?.meta).not.toHaveProperty('cover');
+      expect(stored?.meta).not.toHaveProperty('deletedAt');
+      expect(stored?.meta).not.toHaveProperty('purgeAt');
+    });
+
+    it('should not use separate get/save calls for metadata updates', async () => {
+      const { ydoc, meta } = await documentService.createDocument('Original');
+      await documentService.saveDocument('test-id', ydoc, meta);
+
+      const getSpy = jest.spyOn(indexedDBService, 'getDocument');
+      const saveSpy = jest.spyOn(indexedDBService, 'saveDocument');
+
+      await documentService.updateMetadata('test-id', { title: 'Updated' });
+
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      getSpy.mockRestore();
+      saveSpy.mockRestore();
+    });
+
+    it('should keep concurrent field-scoped updates from clobbering each other', async () => {
+      const { ydoc, meta } = await documentService.createDocument('Original');
+      await documentService.saveDocument('test-id', ydoc, meta);
+
+      await Promise.all([
+        documentService.updateMetadata('test-id', { title: 'Updated Title' }),
+        documentService.updateMetadata('test-id', {
+          pageWidth: 'WIDE',
+          icon: { type: 'emoji', value: '🚀' },
+        }),
+      ]);
+
+      const stored = await indexedDBService.getDocument('test-id');
+      expect(stored?.meta.title).toBe('Updated Title');
+      expect(stored?.meta.pageWidth).toBe('WIDE');
+      expect(stored?.meta.icon).toEqual({ type: 'emoji', value: '🚀' });
+    });
   });
 
   describe('getAllDocumentsMeta', () => {

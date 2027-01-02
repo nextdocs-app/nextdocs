@@ -19,6 +19,7 @@ import com.nextdocs.api.document.entity.AccessGrantEffect;
 import com.nextdocs.api.document.entity.Document;
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
 import com.nextdocs.api.document.entity.DocumentOrderSection;
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.document.entity.UserDocumentOrder;
 import com.nextdocs.api.document.repository.AccessGrantRepository;
 import com.nextdocs.api.document.repository.DocumentRepository;
@@ -50,6 +51,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -252,6 +254,7 @@ public class DocumentService {
                 .space(space)
                 .workspace(workspace)
                 .siblingOrderKey(siblingOrderKey)
+                .pageWidth(request.pageWidth() != null ? request.pageWidth() : DocumentPageWidth.DEFAULT)
                 .build();
 
         iconCoverApplier.applyIconForCreate(document, request.icon());
@@ -451,9 +454,7 @@ public class DocumentService {
      */
     @Transactional
     public DocumentResponse updatePublic(UUID documentId, DocumentUpdateRequest request) {
-        Document document = documentRepository
-                .findByIdAndDeletedAtIsNull(documentId)
-                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        Document document = loadActiveForMetadataUpdate(documentId);
 
         DocumentAccessLevel access = permissionService.resolvePublicAccess(documentId);
         if (access == null) {
@@ -472,6 +473,9 @@ public class DocumentService {
 
         iconCoverApplier.applyIcon(document, request.icon());
         iconCoverApplier.applyCover(document, request.cover());
+        if (request.pageWidth() != null) {
+            document.setPageWidth(request.pageWidth());
+        }
 
         Document saved = documentRepository.save(document);
         // An icon or cover save is not a title change; rebuilding the tsvector over the
@@ -647,8 +651,7 @@ public class DocumentService {
 
     @Transactional
     public DocumentResponse update(UUID userId, UUID documentId, DocumentUpdateRequest request) {
-        Document document =
-                documentRepository.findById(documentId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        Document document = loadForMetadataUpdate(documentId);
 
         if (document.getDeletedAt() != null) {
             // Users with any pre-trash access recognize the document; nobody may edit it in trash.
@@ -676,6 +679,9 @@ public class DocumentService {
 
         iconCoverApplier.applyIcon(document, request.icon());
         iconCoverApplier.applyCover(document, request.cover());
+        if (request.pageWidth() != null) {
+            document.setPageWidth(request.pageWidth());
+        }
 
         Document saved = documentRepository.save(document);
         // Only a real rename needs the title vector rebuilt; icon and cover saves must
@@ -684,6 +690,37 @@ public class DocumentService {
             eventPublisher.publishEvent(new DocumentSearchTitleChangedEvent(saved.getId()));
         }
         return toResponse(saved, userId);
+    }
+
+    /**
+     * Loads a document under a pessimistic row lock so the metadata groups written by
+     * {@link #update} (icon, cover, page width) persist atomically instead of interleaving
+     * under {@code @DynamicUpdate}. The plain lookup is only a fallback for the empty
+     * result: JPA returns the existing row from the locked query.
+     */
+    private Document loadForMetadataUpdate(UUID documentId) {
+        return documentRepository
+                .findByIdForOwnershipUpdate(documentId)
+                .or(() -> documentRepository.findById(documentId))
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+    }
+
+    /**
+     * Active-row variant of {@link #loadForMetadataUpdate}. A locked row found in trash
+     * still answers NOT_FOUND, matching {@code updatePublic}'s public-link semantics.
+     */
+    private Document loadActiveForMetadataUpdate(UUID documentId) {
+        Optional<Document> locked = documentRepository.findByIdForOwnershipUpdate(documentId);
+        if (locked.isPresent()) {
+            Document document = locked.get();
+            if (document.getDeletedAt() != null) {
+                throw new ApiException(ErrorCode.NOT_FOUND);
+            }
+            return document;
+        }
+        return documentRepository
+                .findByIdAndDeletedAtIsNull(documentId)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
     }
 
     @Transactional
@@ -1281,6 +1318,7 @@ public class DocumentService {
                 purgeAt,
                 DocumentIconCoverMapper.toIconResponse(document),
                 DocumentIconCoverMapper.toCoverResponse(document),
+                document.getPageWidth() != null ? document.getPageWidth() : DocumentPageWidth.DEFAULT,
                 workspaceBranding);
     }
 

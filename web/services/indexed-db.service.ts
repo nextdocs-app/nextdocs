@@ -1,5 +1,5 @@
 import { openDB, deleteDB, type IDBPDatabase } from 'idb';
-import type { StoredDocument } from '@/types/document.types';
+import type { DocumentMeta, StoredDocument } from '@/types/document.types';
 
 const DB_VERSION = 1;
 const DOCUMENTS_STORE = 'documents';
@@ -135,6 +135,44 @@ class IndexedDBService {
       await db.put(DOCUMENTS_STORE, document);
     } catch (error) {
       console.error('Failed to save document:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Applies a field-scoped metadata patch in one readwrite transaction so
+   * concurrent writers cannot overwrite each other's fields or the stored Yjs
+   * state. Missing documents reject instead of being silently created.
+   */
+  public async updateDocumentMetadata(id: string, updates: Partial<DocumentMeta>): Promise<void> {
+    const db = await this.getDB();
+    const tx = db.transaction(DOCUMENTS_STORE, 'readwrite');
+    const store = tx.objectStore(DOCUMENTS_STORE);
+
+    try {
+      const stored = (await store.get(id)) as StoredDocument | undefined;
+      if (!stored) {
+        tx.abort();
+        throw new Error('Document not found');
+      }
+
+      const meta: DocumentMeta = { ...stored.meta };
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === undefined) {
+          delete (meta as Partial<Record<keyof DocumentMeta, unknown>>)[key as keyof DocumentMeta];
+        } else {
+          (meta as Partial<Record<keyof DocumentMeta, unknown>>)[key as keyof DocumentMeta] = value;
+        }
+      }
+      meta.updatedAt = new Date().toISOString();
+
+      await store.put({
+        ...stored,
+        meta,
+      });
+      await tx.done;
+    } catch (error) {
+      await tx.done.catch(() => undefined);
       throw error;
     }
   }

@@ -178,4 +178,71 @@ describe('resolveRootDocumentId', () => {
       { touchUpdatedAt: false }
     );
   });
+
+  it('migrates a local root document with its non-default page width', async () => {
+    const localYdoc = new Y.Doc();
+    const localMeta = { ...createdMeta, title: 'Local width', pageWidth: 'WIDE' as const };
+    (documentService.getAllDocumentsMeta as jest.Mock).mockResolvedValue([
+      { id: 'local-width-id', meta: localMeta },
+    ]);
+    (documentService.loadDocument as jest.Mock).mockResolvedValue({
+      ydoc: localYdoc,
+      meta: localMeta,
+    });
+    (documentService.createCloudDocument as jest.Mock).mockResolvedValue({
+      id: 'local-width-id',
+      ydoc: localYdoc,
+      meta: localMeta,
+    });
+
+    await expect(
+      resolveRootDocumentId({
+        isAuthenticated: true,
+        accessToken: 'token-width',
+      })
+    ).resolves.toBe('local-width-id');
+
+    expect(documentService.createCloudDocument).toHaveBeenCalledWith(
+      'token-width',
+      'local-width-id',
+      'Local width',
+      localYdoc,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'WIDE'
+    );
+  });
+
+  it('migrates a local root document at default width without a pageWidth argument', async () => {
+    const localYdoc = new Y.Doc();
+    const localMeta = { ...createdMeta, title: 'Local default', pageWidth: 'DEFAULT' as const };
+    (documentService.getAllDocumentsMeta as jest.Mock).mockResolvedValue([
+      { id: 'local-default-id', meta: localMeta },
+    ]);
+    (documentService.loadDocument as jest.Mock).mockResolvedValue({
+      ydoc: localYdoc,
+      meta: localMeta,
+    });
+    (documentService.createCloudDocument as jest.Mock).mockResolvedValue({
+      id: 'local-default-id',
+      ydoc: localYdoc,
+      meta: localMeta,
+    });
+
+    await expect(
+      resolveRootDocumentId({
+        isAuthenticated: true,
+        accessToken: 'token-default-width',
+      })
+    ).resolves.toBe('local-default-id');
+
+    expect(documentService.createCloudDocument).toHaveBeenCalledWith(
+      'token-default-width',
+      'local-default-id',
+      'Local default',
+      localYdoc
+    );
+  });
 });

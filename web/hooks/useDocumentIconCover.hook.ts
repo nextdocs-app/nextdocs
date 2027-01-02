@@ -17,11 +17,15 @@ import {
   persistMetaWrite,
   revertIconCoverInYjs,
 } from '@/lib/document-meta-sync.util';
+import { runDirectMetaWrite } from '@/lib/document-meta-write-queue.util';
 import { dispatchDocumentMetaUpdated } from '@/lib/document-meta-event.util';
 import {
+  acknowledgePendingSyncEdits,
+  clearPendingIconCoverPatch,
   incrementPendingSyncEdits,
   mergePendingIconCoverPatch,
   readPendingIconCoverPatch,
+  type PendingIconCoverPatch,
 } from '@/lib/offline-sync.util';
 import { isReadOnlyAccessLevel } from '@/lib/realtime.util';
 import type { AppDispatch } from '@/stores/store';
@@ -104,7 +108,9 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
       const seq = updateMetaSeqRef.current + 1;
       updateMetaSeqRef.current = seq;
 
-      const previousMeta = { ...currentMeta };
+      const previousIcon = currentMeta.icon;
+      const previousCover = currentMeta.cover;
+      const previousUpdatedAt = currentMeta.updatedAt;
       const appliedMeta = apply(currentMeta);
 
       // Sanitize once before fan-out: picker output mirrors into Yjs before REST
@@ -117,9 +123,9 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         ? sanitizeDocumentCover(appliedMeta.cover)
         : undefined;
       const iconChanged =
-        JSON.stringify(appliedMeta.icon ?? null) !== JSON.stringify(previousMeta.icon ?? null);
+        JSON.stringify(appliedMeta.icon ?? null) !== JSON.stringify(previousIcon ?? null);
       const coverChanged =
-        JSON.stringify(appliedMeta.cover ?? null) !== JSON.stringify(previousMeta.cover ?? null);
+        JSON.stringify(appliedMeta.cover ?? null) !== JSON.stringify(previousCover ?? null);
       if (iconChanged && appliedMeta.icon !== undefined && sanitizedIcon === undefined) {
         console.warn('Ignoring invalid page icon update: sanitization rejected the value.');
         return;
@@ -138,10 +144,8 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
       // Re-sanitized so a stale pre-validation payload never rebroadcasts
       // garbage (the observer would ignore it, but peers should not see the
       // transaction at all).
-      const prevIcon = previousMeta.icon ? (sanitizeDocumentIcon(previousMeta.icon) ?? null) : null;
-      const prevCover = previousMeta.cover
-        ? (sanitizeDocumentCover(previousMeta.cover) ?? null)
-        : null;
+      const prevIcon = previousIcon ? (sanitizeDocumentIcon(previousIcon) ?? null) : null;
+      const prevCover = previousCover ? (sanitizeDocumentCover(previousCover) ?? null) : null;
       const prevIconJson = prevIcon ? JSON.stringify(prevIcon) : null;
       const prevCoverJson = prevCover ? JSON.stringify(prevCover) : null;
 
@@ -216,10 +220,52 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         ...('icon' in rawPatch ? { icon: updatedMeta.icon ?? null } : {}),
         ...('cover' in rawPatch ? { cover: updatedMeta.cover ?? null } : {}),
       });
+      // Snapshot the queued patch before the direct PATCH starts so a later
+      // success can tell the older queued copy apart from a newer edit merged
+      // while this request was in flight.
+      const queuedPatchAtStart = readPendingIconCoverPatch(resolvedDocumentId);
+      // Reconcile inside the serialized direct write, before releasing the
+      // replay barrier: a replay waiting for active direct writes to drain must
+      // see a stale field already cleared instead of replaying the older value.
+      const reconcileStaleQueuedFields = () => {
+        const queuedNow = readPendingIconCoverPatch(resolvedDocumentId);
+        if (!queuedNow) {
+          return;
+        }
+        const staleFields: PendingIconCoverPatch = {};
+        if (
+          'icon' in patch &&
+          queuedNow.icon !== undefined &&
+          queuedPatchAtStart?.icon !== undefined &&
+          JSON.stringify(queuedNow.icon) === JSON.stringify(queuedPatchAtStart.icon)
+        ) {
+          staleFields.icon = queuedNow.icon;
+        }
+        if (
+          'cover' in patch &&
+          queuedNow.cover !== undefined &&
+          queuedPatchAtStart?.cover !== undefined &&
+          JSON.stringify(queuedNow.cover) === JSON.stringify(queuedPatchAtStart.cover)
+        ) {
+          staleFields.cover = queuedNow.cover;
+        }
+        if (staleFields.icon === undefined && staleFields.cover === undefined) {
+          return;
+        }
+        if (clearPendingIconCoverPatch(resolvedDocumentId, staleFields)) {
+          acknowledgePendingSyncEdits(resolvedDocumentId);
+        }
+      };
       const remoteWrite = cloudToken
-        ? documentService.updateCloudIconCover(resolvedDocumentId, patch, cloudToken)
+        ? runDirectMetaWrite(resolvedDocumentId, async () => {
+            await documentService.updateCloudIconCover(resolvedDocumentId, patch, cloudToken);
+            reconcileStaleQueuedFields();
+          })
         : route.canPublic
-          ? documentService.updatePublicIconCover(resolvedDocumentId, patch)
+          ? runDirectMetaWrite(resolvedDocumentId, async () => {
+              await documentService.updatePublicIconCover(resolvedDocumentId, patch);
+              reconcileStaleQueuedFields();
+            })
           : null;
 
       persistMetaWrite({
@@ -233,27 +279,38 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         refreshSession,
         rollback: () => {
           if (updateMetaSeqRef.current === seq) {
+            const rollbackValues: Partial<DocumentMeta> = {};
+            if (iconChanged) {
+              rollbackValues.icon = previousIcon;
+            }
+            if (coverChanged) {
+              rollbackValues.cover = previousCover;
+            }
+            const revertedMeta: DocumentMeta = {
+              ...(metaRef.current ?? currentMeta),
+              ...rollbackValues,
+              updatedAt: previousUpdatedAt,
+            };
+            metaRef.current = revertedMeta;
             // Spread alone omits absent keys, which would leave an optimistic
-            // add in place; pass icon/cover explicitly so rolling back an add
-            // clears it (explicit undefined) rather than keeping it.
+            // add in place; pass changed icon/cover explicitly so rolling back
+            // an add clears it (explicit undefined) rather than keeping it.
             dispatch(
               updateMetaAction({
-                ...previousMeta,
-                icon: previousMeta.icon,
-                cover: previousMeta.cover,
-                updatedAt: previousMeta.updatedAt,
+                ...rollbackValues,
+                updatedAt: previousUpdatedAt,
               })
             );
             // Local trees/breadcrumbs only listen to the fan-out event, so
             // they need it too — otherwise the local sidebar keeps the
             // rejected icon even though the header was fixed.
-            dispatchDocumentMetaUpdated(resolvedDocumentId, previousMeta);
+            dispatchDocumentMetaUpdated(resolvedDocumentId, revertedMeta);
             // Undo everywhere, not just locally: the optimistic Yjs mirror
             // already broadcast the rejected value to collaborators.
             revertIconCoverInYjs(
               ydocRef.current,
-              prevIconJson,
-              prevCoverJson,
+              iconChanged ? prevIconJson : undefined,
+              coverChanged ? prevCoverJson : undefined,
               lastLocalIconRef,
               lastLocalCoverRef
             );

@@ -18,7 +18,9 @@ import { setYDoc } from '@/stores/document/ydoc-holder';
 import { useAuth } from '@/hooks/useAuth.hook';
 import { useCloudBackoff } from '@/hooks/useCloudBackoff.hook';
 import { useDocumentIconCover } from '@/hooks/useDocumentIconCover.hook';
+import { useDocumentPageWidth } from '@/hooks/useDocumentPageWidth.hook';
 import { useDocumentYjsMetaSync } from '@/hooks/useDocumentYjsMetaSync.hook';
+import type { DocumentPageWidth } from '@/types/document.types';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus.hook';
 import { backoffMsFor, isConnectivityError } from '@/lib/cloud-connectivity.util';
 import {
@@ -318,6 +320,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
   // value is applied instead of mistaken for our own echo.
   const lastLocalIconRef = useRef<string | null | undefined>(undefined);
   const lastLocalCoverRef = useRef<string | null | undefined>(undefined);
+  const lastLocalPageWidthRef = useRef<DocumentPageWidth | null>(null);
   const resolvedDocumentIdRef = useRef(resolvedDocumentId);
   const {
     isInBackoff: isCloudReadInBackoff,
@@ -546,6 +549,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
       setErrorState(null);
       setLocalYDoc(null);
       ydocRef.current = null;
+      lastLocalPageWidthRef.current = null;
       setResolvedDocumentId(id);
       lastLoadContextKeyRef.current = null;
       const initialLevel = readCachedDocumentAccessLevel(id) ?? (isSharedDocument ? 'VIEW' : null);
@@ -889,6 +893,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     // Clear stale ydoc immediately so the editor shows loading state
     setLocalYDoc(null);
     ydocRef.current = null;
+    lastLocalPageWidthRef.current = null;
     setResolvedDocumentId(id);
     dispatch(clearDocument());
     loadDoc();
@@ -1633,7 +1638,13 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
       const seq = updateMetaSeqRef.current + 1;
       updateMetaSeqRef.current = seq;
 
-      const previousMeta = { ...meta };
+      const rollbackFields = (Object.keys(normalizedUpdates) as (keyof DocumentMeta)[]).filter(
+        (field) => field !== 'updatedAt' && field !== 'pageWidth'
+      );
+      const rollbackValues: Partial<DocumentMeta> = {};
+      for (const field of rollbackFields) {
+        (rollbackValues as Record<string, unknown>)[field] = meta[field];
+      }
       const updatedAt = new Date().toISOString();
       const updatedMeta = { ...meta, ...normalizedUpdates, updatedAt };
       const writeStartedAt = Date.parse(updatedAt);
@@ -1700,7 +1711,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
         if (updateMetaSeqRef.current !== seq) {
           return;
         }
-        dispatch(updateMetaAction({ ...previousMeta, updatedAt: previousMeta.updatedAt }));
+        dispatch(updateMetaAction({ ...rollbackValues, updatedAt: meta.updatedAt }));
       };
 
       const cloudToken = route.canCloud ? accessToken : null;
@@ -1759,26 +1770,6 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
       refresh,
     ]
   );
-
-  // Live title/icon/cover sync across collaborators (seed + observer). Owns
-  // the Yjs `meta` map; local edits write it in updateMeta/commitIconCover.
-  useDocumentYjsMetaSync({
-    ydoc,
-    resolvedDocumentId,
-    meta,
-    accessLevel,
-    accessResolved,
-    dispatch,
-    refs: {
-      accessLevelRef,
-      accessResolvedRef,
-      metaRef,
-      lastLocalTitleRef,
-      lastLocalIconRef,
-      lastLocalCoverRef,
-      resolvedDocumentIdRef,
-    },
-  });
 
   // Listen for external restore events (e.g. from the sidebar)
   useEffect(() => {
@@ -1883,6 +1874,51 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     lastLocalCoverRef,
   });
 
+  // Page width writes keep their own sequence and field-only rollback so a
+  // width click never suppresses a title rollback or reverts remote metadata.
+  const { updatePageWidth, onRemotePageWidthApplied } = useDocumentPageWidth({
+    dispatch,
+    resolvedDocumentId,
+    resolvedDocumentIdRef,
+    userId: user?.id ?? null,
+    isAuthenticated,
+    accessToken,
+    isOnline,
+    isSharedDocument,
+    isCloudMetadataInBackoff,
+    clearCloudMetadataBackoff,
+    triggerCloudMetadataBackoff,
+    refreshSession: refresh,
+    metaRef,
+    ydocRef,
+    accessLevelRef,
+    lastLocalPageWidthRef,
+  });
+
+  // Live title/icon/cover sync across collaborators (seed + observer). Owns
+  // the Yjs `meta` map; local edits write it in updateMeta/commitIconCover.
+  // Declared after the page-width writer so an applied collaborator width can
+  // update its accepted baseline (which rejects later rollbacks must restore).
+  useDocumentYjsMetaSync({
+    ydoc,
+    resolvedDocumentId,
+    meta,
+    accessLevel,
+    accessResolved,
+    dispatch,
+    refs: {
+      accessLevelRef,
+      accessResolvedRef,
+      metaRef,
+      lastLocalTitleRef,
+      lastLocalIconRef,
+      lastLocalCoverRef,
+      lastLocalPageWidthRef,
+      resolvedDocumentIdRef,
+    },
+    onRemotePageWidthApplied,
+  });
+
   return {
     documentId: resolvedDocumentId,
     ydoc,
@@ -1912,6 +1948,7 @@ export function useDocument(documentId: string, options?: UseDocumentOptions) {
     updateMeta,
     updateIcon,
     updateCover,
+    updatePageWidth,
     restore,
   };
 }

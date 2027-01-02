@@ -9,6 +9,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
@@ -19,6 +20,8 @@ import org.hibernate.annotations.UpdateTimestamp;
  * and one source of truth.
  */
 @Entity
+// Other transactions may have loaded this row before a concurrent metadata change.
+@DynamicUpdate
 @Table(
         name = "documents",
         indexes = {@Index(name = "idx_documents_parent_sibling_order", columnList = "parent_id,sibling_order_key")})
@@ -63,6 +66,11 @@ public class Document {
     /** Vertical focal offset in [0, 1]; only meaningful while a cover is set. */
     @Column(name = "cover_position")
     private Double coverPosition;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "page_width", nullable = false, length = 16)
+    @Builder.Default
+    private DocumentPageWidth pageWidth = DocumentPageWidth.DEFAULT;
 
     @Column(name = "deleted_at")
     private OffsetDateTime deletedAt;

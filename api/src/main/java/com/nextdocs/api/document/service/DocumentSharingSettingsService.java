@@ -17,6 +17,7 @@ import com.nextdocs.api.realtime.event.DocumentAccessChangedEvent;
 import com.nextdocs.api.space.entity.Space;
 import com.nextdocs.api.space.entity.SpaceAccessMode;
 import com.nextdocs.api.space.service.SpaceAccessService;
+import com.nextdocs.api.workspace.repository.WorkspaceRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -40,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DocumentSharingSettingsService {
 
     private final DocumentRepository documentRepository;
+    private final WorkspaceRepository workspaceRepository;
     private final AccessGrantRepository accessGrantRepository;
     private final PermissionService permissionService;
     private final AccessAuditService auditService;
@@ -296,6 +298,7 @@ public class DocumentSharingSettingsService {
     @Transactional
     public SharingSettingsResponse updateSharingSettings(
             UUID actorId, UUID documentId, SharingSettingsUpdateRequest request) {
+        lockForSharingSettingsUpdate(documentId);
         Document doc = permissionService.requireSharingAdminAccess(actorId, documentId);
 
         DocumentGeneralAccessMode mode =
@@ -381,6 +384,17 @@ public class DocumentSharingSettingsService {
         // Return full provenance (inherited / Overrides) so the UI can
         // immediately show override badges without a reload.
         return projectSharingSettings(actorId, doc);
+    }
+
+    /**
+     * Serializes sharing-settings writes with ownership changes by taking the same
+     * workspace-then-document locks as {@code DocumentSharingService.lockForOwnershipChange}.
+     * The locks run before authorization so the loaded document is committed post-lock state.
+     */
+    private void lockForSharingSettingsUpdate(UUID documentId) {
+        // An absent id locks nothing and lets the authorization gate throw NOT_FOUND.
+        documentRepository.findWorkspaceIdById(documentId).ifPresent(workspaceRepository::findByIdForUpdate);
+        documentRepository.findByIdForOwnershipUpdate(documentId);
     }
 
     /**

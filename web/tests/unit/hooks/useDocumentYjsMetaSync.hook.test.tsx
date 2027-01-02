@@ -8,11 +8,12 @@ import {
   YJS_META_COVER_KEY,
   YJS_META_ICON_KEY,
   YJS_META_MAP_KEY,
+  YJS_META_PAGE_WIDTH_KEY,
   YJS_META_TITLE_KEY,
 } from '@/lib/document-meta-sync.util';
 import { getYjsStringMap } from '@/lib/yjs.util';
 import { dispatchDocumentMetaUpdated } from '@/lib/document-meta-event.util';
-import type { DocumentMeta } from '@/types/document.types';
+import type { DocumentMeta, DocumentPageWidth } from '@/types/document.types';
 
 jest.mock('../../../lib/document-meta-event.util', () => ({
   dispatchDocumentMetaUpdated: jest.fn(),
@@ -55,6 +56,7 @@ function setup(options: {
   refs?: Partial<DocumentYjsMetaSyncRefs>;
   /** VIEW/COMMENT skips the seeder, like a real read-only participant. */
   accessLevel?: 'VIEW' | 'COMMENT' | 'EDIT';
+  onRemotePageWidthApplied?: (pageWidth: DocumentPageWidth) => void;
 }) {
   const accessLevel = options.accessLevel ?? 'EDIT';
   const ydoc = new Y.Doc();
@@ -70,6 +72,7 @@ function setup(options: {
     lastLocalTitleRef: { current: null },
     lastLocalIconRef: { current: undefined },
     lastLocalCoverRef: { current: undefined },
+    lastLocalPageWidthRef: { current: null },
     resolvedDocumentIdRef: { current: documentId },
     ...options.refs,
   };
@@ -83,6 +86,7 @@ function setup(options: {
       accessResolved: true,
       dispatch: dispatch as never,
       refs,
+      onRemotePageWidthApplied: options.onRemotePageWidthApplied,
     })
   );
 
@@ -123,7 +127,7 @@ describe('useDocumentYjsMetaSync observer', () => {
     expect(action?.payload).toMatchObject({ icon: undefined, updatedAt: expect.any(String) });
     // The delete must not be mistaken for a title change.
     expect(action?.payload).not.toHaveProperty('title');
-    expect(refs.metaRef.current?.icon).toEqual(icon);
+    expect(refs.metaRef.current?.icon).toBeUndefined();
     expect(dispatchDocumentMetaUpdated).toHaveBeenCalledWith(
       documentId,
       expect.objectContaining({ icon: undefined, title: 'Roadmap' })
@@ -222,6 +226,89 @@ describe('useDocumentYjsMetaSync observer', () => {
 
     expect(metaAction(dispatch)).toBeUndefined();
     expect(dispatchDocumentMetaUpdated).not.toHaveBeenCalled();
+  });
+
+  it('never seeds pageWidth into Yjs so an offline stale value cannot race the room', () => {
+    const { ydoc } = setup({
+      meta: baseMeta({ pageWidth: 'DEFAULT' }),
+    });
+
+    expect(metaMapOf(ydoc).has(YJS_META_PAGE_WIDTH_KEY)).toBe(false);
+  });
+
+  it('applies valid remote pageWidth updates and ignores echoes and invalid values', () => {
+    const { ydoc, dispatch, refs } = setup({
+      meta: baseMeta({ pageWidth: 'DEFAULT' }),
+    });
+
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'GIANT');
+    });
+    expect(metaAction(dispatch)).toBeUndefined();
+
+    // Own local echo is ignored.
+    refs.lastLocalPageWidthRef.current = 'WIDE';
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'WIDE');
+    });
+    expect(metaAction(dispatch)).toBeUndefined();
+
+    // Remote change wins and clears the echo guard.
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+    });
+    const action = metaAction(dispatch);
+    expect(action?.payload).toMatchObject({ pageWidth: 'FULL', updatedAt: expect.any(String) });
+    expect(refs.lastLocalPageWidthRef.current).toBeNull();
+    expect(dispatchDocumentMetaUpdated).toHaveBeenCalledWith(
+      documentId,
+      expect.objectContaining({ pageWidth: 'FULL' })
+    );
+  });
+
+  it('notifies the page-width callback for an applied collaborator width but not for an own echo', () => {
+    const onRemotePageWidthApplied = jest.fn();
+    const { ydoc, refs } = setup({
+      meta: baseMeta({ pageWidth: 'DEFAULT' }),
+      onRemotePageWidthApplied,
+    });
+
+    refs.lastLocalPageWidthRef.current = 'WIDE';
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'WIDE');
+    });
+    expect(onRemotePageWidthApplied).not.toHaveBeenCalled();
+
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+    });
+    expect(onRemotePageWidthApplied).toHaveBeenCalledWith('FULL');
+  });
+
+  it('compares a second transaction against metadata applied earlier in the same tick', () => {
+    const { ydoc, dispatch, refs } = setup({
+      meta: baseMeta(),
+      seed: (map) => {
+        map.set(YJS_META_TITLE_KEY, 'Roadmap');
+      },
+    });
+
+    act(() => {
+      metaMapOf(ydoc).set(YJS_META_TITLE_KEY, 'Renamed');
+      metaMapOf(ydoc).set(YJS_META_ICON_KEY, JSON.stringify(icon));
+    });
+
+    const actions = dispatch.mock.calls
+      .map(([action]) => action as MetaAction)
+      .filter((action) => action.type.endsWith('/updateMeta'));
+    expect(actions).toHaveLength(2);
+    expect(actions[0]?.payload).toMatchObject({ title: 'Renamed' });
+    // The title was already applied by the first transaction, so the second
+    // must not read it as a new remote change just because the render's meta
+    // prop has not committed to metaRef through React yet.
+    expect(actions[1]?.payload).toMatchObject({ icon, updatedAt: expect.any(String) });
+    expect(actions[1]?.payload).not.toHaveProperty('title');
+    expect(refs.metaRef.current).toMatchObject({ title: 'Renamed', icon });
   });
 
   it('stops observing once the document is unmounted', () => {

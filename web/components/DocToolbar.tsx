@@ -14,14 +14,14 @@ import { useIsMobileLayout } from '@/hooks/useMediaQuery.hook';
 import { useDocumentBreadcrumbs } from '@/hooks/useDocumentBreadcrumbs.hook';
 import { OFFLINE_DOCUMENT_SELECT_EVENT } from '@/lib/offline-navigation.util';
 import { PageIcon } from '@/components/page/PageIcon';
-import { ToolbarHistoryMenu } from '@/components/ToolbarHistoryMenu';
+import { DocToolbarMenu } from '@/components/DocToolbarMenu';
 import { useDismissableMenu } from '@/components/sidebar/useDismissableMenu';
 import {
   WorkspaceIconTile,
   workspaceIconTileStyle,
 } from '@/components/workspace/WorkspaceIconTile';
 import type { DocumentBreadcrumbItem, DocumentSpaceSummary } from '@/services/document.service';
-import type { DocumentIcon } from '@/types/document.types';
+import type { DocumentIcon, DocumentPageWidth } from '@/types/document.types';
 
 /** "Edited 5 mins ago"; anything older than yesterday reads as a calendar date. */
 function formatLastEdited(dateStr: string | undefined | null): string {
@@ -68,6 +68,12 @@ interface DocToolbarProps {
   documentSpace?: DocumentSpaceSummary | null;
   /** Callback to restore the document from trash */
   onRestore?: () => void;
+  /** Current document reading column width preset */
+  pageWidth?: DocumentPageWidth;
+  /** Whether the viewer may change the document's saved page width */
+  canEditPageWidth?: boolean;
+  /** Callback to update the document's reading column width preset */
+  onPageWidthChange?: (width: DocumentPageWidth) => void;
   /** Whether version history can be opened (signed in, online, not trashed, realtime available) */
   canViewVersionHistory?: boolean;
   /** Whether the version history rail is currently open */
@@ -100,6 +106,9 @@ export function DocToolbar({
   canManageSharing = false,
   documentSpace = null,
   onRestore,
+  pageWidth = 'DEFAULT',
+  canEditPageWidth = false,
+  onPageWidthChange,
   canViewVersionHistory = false,
   isVersionHistoryOpen = false,
   onVersionHistoryToggle,
@@ -718,7 +727,10 @@ export function DocToolbar({
               className="flex items-center gap-1.5"
             />
           ) : (
-            <ToolbarHistoryMenu
+            <DocToolbarMenu
+              pageWidth={pageWidth}
+              canEditPageWidth={canEditPageWidth}
+              onPageWidthChange={onPageWidthChange}
               canViewVersionHistory={canViewVersionHistory}
               onVersionHistoryToggle={onVersionHistoryToggle}
             />

@@ -745,4 +745,59 @@ describe('DocumentPageHeader', () => {
     expect(screen.queryByRole('application')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reposition' })).toBeInTheDocument();
   });
+
+  it('re-measures the title height when the reading column resizes', () => {
+    const originalResizeObserver = (globalThis as { ResizeObserver?: typeof ResizeObserver })
+      .ResizeObserver;
+    let callback: ResizeObserverCallback | null = null;
+    const observed: Element[] = [];
+
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callback = cb;
+      }
+      observe = jest.fn((element: Element) => {
+        observed.push(element);
+      });
+      unobserve = jest.fn();
+      disconnect = jest.fn();
+    }
+
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+
+    try {
+      renderHeader();
+      const textarea = screen.getByPlaceholderText('Untitled') as HTMLTextAreaElement;
+      const column = textarea.closest('.nd-doc-column');
+      expect(column).not.toBeNull();
+      expect(observed).toContain(column);
+
+      let scrollHeight = 48;
+      Object.defineProperty(textarea, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+
+      scrollHeight = 96;
+      act(() => {
+        callback?.([], {} as ResizeObserver);
+      });
+      expect(textarea.style.height).toBe('96px');
+
+      // The max-width transition can cross several wraps; each frame must settle
+      // the textarea to the height matching the column's current width.
+      scrollHeight = 132;
+      act(() => {
+        callback?.([], {} as ResizeObserver);
+      });
+      expect(textarea.style.height).toBe('132px');
+    } finally {
+      if (originalResizeObserver === undefined) {
+        delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+      } else {
+        (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver =
+          originalResizeObserver;
+      }
+    }
+  });
 });

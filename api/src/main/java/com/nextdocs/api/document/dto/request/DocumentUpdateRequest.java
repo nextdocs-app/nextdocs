@@ -1,5 +1,6 @@
 package com.nextdocs.api.document.dto.request;
 
+import com.nextdocs.api.document.entity.DocumentPageWidth;
 import com.nextdocs.api.pageicon.dto.request.PageIconRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Size;
@@ -17,4 +18,7 @@ public record DocumentUpdateRequest(
         @Schema(
                 description = "Cover image assignment. Absent leaves the cover unchanged; "
                         + "a value with a null type clears it.")
-        DocumentCoverRequest cover) {}
+        DocumentCoverRequest cover,
+
+        @Schema(description = "Reading column width preset. Absent leaves the width unchanged.")
+        DocumentPageWidth pageWidth) {}

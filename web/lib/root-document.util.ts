@@ -102,12 +102,26 @@ async function migrateLocalDocumentToCloud(
   accessToken: string
 ): Promise<string> {
   const normalizedTitle = normalizeDocumentTitle(localDoc.result.meta.title);
-  const created = await documentService.createCloudDocument(
-    accessToken,
-    localDoc.id,
-    normalizedTitle,
-    localDoc.result.ydoc
-  );
+  const pageWidth = localDoc.result.meta.pageWidth;
+  const created =
+    pageWidth && pageWidth !== 'DEFAULT'
+      ? await documentService.createCloudDocument(
+          accessToken,
+          localDoc.id,
+          normalizedTitle,
+          localDoc.result.ydoc,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          pageWidth
+        )
+      : await documentService.createCloudDocument(
+          accessToken,
+          localDoc.id,
+          normalizedTitle,
+          localDoc.result.ydoc
+        );
 
   try {
     await documentService.saveDocument(localDoc.id, localDoc.result.ydoc, created.meta, {

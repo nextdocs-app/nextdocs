@@ -5,10 +5,12 @@ import type * as Y from '@y/y';
 import { getYjsStringMap, type YjsStringMapChange } from '@/lib/yjs.util';
 import { normalizeDocumentTitle } from '@/lib/document-content.util';
 import { sanitizeDocumentCover, sanitizeDocumentIcon } from '@/lib/document-icon.util';
+import { isDocumentPageWidth, sanitizeDocumentPageWidth } from '@/lib/document-width.util';
 import {
   YJS_META_COVER_KEY,
   YJS_META_ICON_KEY,
   YJS_META_MAP_KEY,
+  YJS_META_PAGE_WIDTH_KEY,
   YJS_META_TITLE_KEY,
 } from '@/lib/document-meta-sync.util';
 import { dispatchDocumentMetaUpdated } from '@/lib/document-meta-event.util';
@@ -16,7 +18,7 @@ import { isReadOnlyAccessLevel } from '@/lib/realtime.util';
 import type { AppDispatch } from '@/stores/store';
 import { updateMeta as updateMetaAction } from '@/stores/document/document.slice';
 import type { DocumentAccessLevel } from '@/services/document.service';
-import type { DocumentMeta } from '@/types/document.types';
+import type { DocumentMeta, DocumentPageWidth } from '@/types/document.types';
 
 export interface DocumentYjsMetaSyncRefs {
   accessLevelRef: React.MutableRefObject<DocumentAccessLevel | null>;
@@ -25,6 +27,7 @@ export interface DocumentYjsMetaSyncRefs {
   lastLocalTitleRef: React.MutableRefObject<string | null>;
   lastLocalIconRef: React.MutableRefObject<string | null | undefined>;
   lastLocalCoverRef: React.MutableRefObject<string | null | undefined>;
+  lastLocalPageWidthRef: React.MutableRefObject<DocumentPageWidth | null>;
   resolvedDocumentIdRef: React.MutableRefObject<string>;
 }
 
@@ -45,6 +48,7 @@ export function useDocumentYjsMetaSync({
   accessResolved,
   dispatch,
   refs,
+  onRemotePageWidthApplied,
 }: {
   ydoc: Y.Doc | null;
   resolvedDocumentId: string;
@@ -53,6 +57,8 @@ export function useDocumentYjsMetaSync({
   accessResolved: boolean;
   dispatch: AppDispatch;
   refs: DocumentYjsMetaSyncRefs;
+  /** Notifies the page-width writer when a collaborator's width is applied. */
+  onRemotePageWidthApplied?: (pageWidth: DocumentPageWidth) => void;
 }): void {
   const {
     accessLevelRef,
@@ -61,6 +67,7 @@ export function useDocumentYjsMetaSync({
     lastLocalTitleRef,
     lastLocalIconRef,
     lastLocalCoverRef,
+    lastLocalPageWidthRef,
     resolvedDocumentIdRef,
   } = refs;
 
@@ -139,6 +146,7 @@ export function useDocumentYjsMetaSync({
       let iconChanged = false;
       let nextCover: DocumentMeta['cover'] | null | undefined = undefined;
       let coverChanged = false;
+      let nextPageWidth: DocumentPageWidth | null = null;
 
       const yjsTitle = metaMap.get(YJS_META_TITLE_KEY);
       if (yjsTitle !== undefined) {
@@ -213,7 +221,21 @@ export function useDocumentYjsMetaSync({
       // Absent without a delete transaction (never set) or non-string values:
       // ignored for the same ownership reason as the icon key above.
 
-      if (nextTitle === null && !iconChanged && !coverChanged) {
+      // pageWidth is intentionally observed only (never seeded above): an offline
+      // device with a stale cached DEFAULT would otherwise race a room's WIDE on
+      // reconnect. Late joiners receive pageWidth from REST.
+      const yjsPageWidthRaw = metaMap.get(YJS_META_PAGE_WIDTH_KEY);
+      if (isDocumentPageWidth(yjsPageWidthRaw)) {
+        const localPageWidth = sanitizeDocumentPageWidth(metaRef.current?.pageWidth);
+        if (
+          yjsPageWidthRaw !== localPageWidth &&
+          yjsPageWidthRaw !== lastLocalPageWidthRef.current
+        ) {
+          nextPageWidth = yjsPageWidthRaw;
+        }
+      }
+
+      if (nextTitle === null && !iconChanged && !coverChanged && nextPageWidth === null) {
         return;
       }
       if (!metaRef.current) {
@@ -230,23 +252,35 @@ export function useDocumentYjsMetaSync({
       if (coverChanged) {
         lastLocalCoverRef.current = undefined;
       }
+      if (nextPageWidth !== null) {
+        lastLocalPageWidthRef.current = null;
+      }
       const updatedAt = new Date().toISOString();
       const nextMeta = {
         ...metaRef.current,
         ...(nextTitle !== null ? { title: nextTitle } : {}),
         ...(iconChanged ? { icon: nextIcon ?? undefined } : {}),
         ...(coverChanged ? { cover: nextCover ?? undefined } : {}),
+        ...(nextPageWidth !== null ? { pageWidth: nextPageWidth } : {}),
         updatedAt,
       };
+      // Commit before dispatch so back-to-back transactions in the same tick
+      // compare against the metadata this observer already applied instead of
+      // the stale render snapshot.
+      metaRef.current = nextMeta;
       dispatch(
         updateMetaAction({
           ...(nextTitle !== null ? { title: nextTitle } : {}),
           ...(iconChanged ? { icon: nextIcon ?? undefined } : {}),
           ...(coverChanged ? { cover: nextCover ?? undefined } : {}),
+          ...(nextPageWidth !== null ? { pageWidth: nextPageWidth } : {}),
           updatedAt,
         })
       );
       dispatchDocumentMetaUpdated(resolvedDocumentIdRef.current, nextMeta);
+      if (nextPageWidth !== null) {
+        onRemotePageWidthApplied?.(nextPageWidth);
+      }
     };
 
     return metaMap.observe(observer);
@@ -258,6 +292,8 @@ export function useDocumentYjsMetaSync({
     lastLocalTitleRef,
     lastLocalIconRef,
     lastLocalCoverRef,
+    lastLocalPageWidthRef,
     resolvedDocumentIdRef,
+    onRemotePageWidthApplied,
   ]);
 }

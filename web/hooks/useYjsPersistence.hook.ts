@@ -24,12 +24,14 @@ import {
   markPendingSyncEdits,
   PENDING_SYNC_EVENT,
   pendingMetaOwner,
+  type PendingIconCoverPatch,
   readPendingIconCoverPatch,
   readPendingMetaPatch,
   readPendingSyncEdits,
   writePendingMetaPatch,
   writePendingSyncEdits,
 } from '@/lib/offline-sync.util';
+import { runReplayMetaWrite } from '@/lib/document-meta-write-queue.util';
 import {
   backoffMsFor,
   isConnectivityError,
@@ -296,16 +298,18 @@ export function useYjsPersistence(
     const owner = metaOwnerRef.current;
     let replayNeedsAnotherPass = false;
 
-    // A guest on an edit-level share link has no cloud session, but a title that
-    // failed to PATCH must still reach REST: lists and search read documents.title.
-    // The replay uses the public metadata endpoint and the guest's own queue scope.
+    // A guest on an edit-level share link has no cloud session, but a title or
+    // page-width edit that failed to PATCH must still reach REST: lists/search
+    // read documents.title and the server owns page_width. The replay uses the
+    // public endpoints and the guest's own queue scope.
     if (!isAuthenticated) {
       if (!documentService.isPublicLinkDocument(documentId)) {
         return;
       }
       const queuedTitle = readPendingMetaPatch(owner, documentId)?.title;
+      const pendingIconCover = readPendingIconCoverPatch(documentId);
       if (
-        queuedTitle === undefined ||
+        (queuedTitle === undefined && !pendingIconCover) ||
         isInBackoff() ||
         isFlushingPendingRef.current ||
         directSavesInFlightRef.current > 0
@@ -314,45 +318,109 @@ export function useYjsPersistence(
       }
 
       isFlushingPendingRef.current = true;
+      let guestRejected = false;
+      let guestReplayStopped = false;
       try {
-        await documentService.updatePublicMetadata(documentId, { title: queuedTitle });
-        const queuedAfterReplay = readPendingMetaPatch(owner, documentId);
-        if (queuedAfterReplay?.title === queuedTitle) {
-          clearPendingMetaPatch(owner, documentId, queuedTitle);
-          acknowledgePendingSyncEdits(documentId);
-        } else if (queuedAfterReplay) {
-          // The guest renamed again while this request was in flight. The sent title
-          // landed, but the marker must stay: the queue holds only the newer title now,
-          // and its replacement keystroke did not add a marker of its own. Receipting
-          // here would clear the pending badge for a title REST does not have yet.
+        if (queuedTitle !== undefined) {
+          try {
+            await documentService.updatePublicMetadata(documentId, { title: queuedTitle });
+            const queuedAfterReplay = readPendingMetaPatch(owner, documentId);
+            if (queuedAfterReplay?.title === queuedTitle) {
+              clearPendingMetaPatch(owner, documentId, queuedTitle);
+              acknowledgePendingSyncEdits(documentId);
+            } else if (queuedAfterReplay) {
+              // The guest renamed again while this request was in flight. The sent title
+              // landed, but the marker must stay: the queue holds only the newer title now,
+              // and its replacement keystroke did not add a marker of its own. Receipting
+              // here would clear the pending badge for a title REST does not have yet.
+              replayNeedsAnotherPass = true;
+            }
+          } catch (titleErr) {
+            if (isConnectivityError(titleErr)) {
+              triggerBackoff(backoffMsFor(titleErr));
+              return;
+            }
+            // A 4xx is a verdict on this title (e.g. too long), not backpressure. Clear
+            // it only if it is still the queued value and tell the guest it was rejected;
+            // a newer rename of their own stays queued.
+            if (
+              titleErr instanceof DocumentServiceApiError &&
+              titleErr.status >= 400 &&
+              titleErr.status < 500 &&
+              titleErr.status !== 401 &&
+              titleErr.status !== 429
+            ) {
+              console.warn('Dropping a rejected queued guest title:', titleErr.message);
+              if (readPendingMetaPatch(owner, documentId)?.title === queuedTitle) {
+                clearPendingMetaPatch(owner, documentId, queuedTitle);
+                acknowledgePendingSyncEdits(documentId);
+              }
+              dispatch(setError(titleErr.message));
+              guestRejected = true;
+            } else {
+              console.warn('Failed to replay a queued guest title:', titleErr);
+              guestReplayStopped = true;
+            }
+          }
+        }
+
+        if (pendingIconCover) {
+          let submittedPatch: PendingIconCoverPatch | null = null;
+          try {
+            await runReplayMetaWrite(documentId, async () => {
+              // A newer edit may have merged into the queued patch while the
+              // title replay was in flight, so read it at submission time.
+              const latestPatch = readPendingIconCoverPatch(documentId);
+              if (!latestPatch) {
+                return;
+              }
+              submittedPatch = latestPatch;
+              await documentService.updatePublicIconCover(documentId, latestPatch);
+              if (clearPendingIconCoverPatch(documentId, latestPatch)) {
+                acknowledgePendingSyncEdits(documentId);
+              }
+            });
+          } catch (patchErr) {
+            if (isConnectivityError(patchErr)) {
+              triggerBackoff(backoffMsFor(patchErr));
+              return;
+            }
+            if (
+              patchErr instanceof DocumentServiceApiError &&
+              patchErr.status >= 400 &&
+              patchErr.status < 500 &&
+              patchErr.status !== 401 &&
+              patchErr.status !== 429
+            ) {
+              console.warn('Dropping a rejected queued guest page patch:', patchErr.message);
+              if (submittedPatch && clearPendingIconCoverPatch(documentId, submittedPatch)) {
+                acknowledgePendingSyncEdits(documentId);
+              }
+              dispatch(setError(patchErr.message));
+              guestRejected = true;
+            } else {
+              console.warn('Failed to replay a queued guest page patch:', patchErr);
+              guestReplayStopped = true;
+            }
+          }
+        }
+
+        if (
+          !guestReplayStopped &&
+          (readPendingMetaPatch(owner, documentId) || readPendingIconCoverPatch(documentId))
+        ) {
           replayNeedsAnotherPass = true;
         }
-        clearBackoff();
-        dispatch(setLastSaved(new Date().toISOString()));
+        if (!guestRejected) {
+          clearBackoff();
+          dispatch(setLastSaved(new Date().toISOString()));
+        }
       } catch (guestErr) {
         if (isConnectivityError(guestErr)) {
           triggerBackoff(backoffMsFor(guestErr));
           return;
         }
-        // A 4xx is a verdict on this title (e.g. too long), not backpressure. Clear
-        // it only if it is still the queued value and tell the guest it was rejected;
-        // a newer rename of their own stays queued.
-        if (
-          guestErr instanceof DocumentServiceApiError &&
-          guestErr.status >= 400 &&
-          guestErr.status < 500 &&
-          guestErr.status !== 401 &&
-          guestErr.status !== 429
-        ) {
-          console.warn('Dropping a rejected queued guest title:', guestErr.message);
-          if (readPendingMetaPatch(owner, documentId)?.title === queuedTitle) {
-            clearPendingMetaPatch(owner, documentId, queuedTitle);
-            acknowledgePendingSyncEdits(documentId);
-          }
-          dispatch(setError(guestErr.message));
-          return;
-        }
-        console.warn('Failed to replay a queued guest title:', guestErr);
+        console.warn('Failed to replay queued guest edits:', guestErr);
       } finally {
         isFlushingPendingRef.current = false;
         if (replayNeedsAnotherPass) {
@@ -446,11 +514,21 @@ export function useYjsPersistence(
       // Only the keys this replay carried are removed; a key edited again while the
       // request was in flight remains queued for the next REST submission.
       if (pendingIconCover) {
+        let submittedPatch: PendingIconCoverPatch | null = null;
         try {
-          await documentService.updateCloudIconCover(documentId, pendingIconCover, accessToken);
-          if (clearPendingIconCoverPatch(documentId, pendingIconCover)) {
-            acknowledgePendingSyncEdits(documentId);
-          }
+          await runReplayMetaWrite(documentId, async () => {
+            // Re-read at submission time so a patch changed while the title replay
+            // or a pending create was in flight is not overwritten with stale data.
+            const latestPatch = readPendingIconCoverPatch(documentId);
+            if (!latestPatch) {
+              return;
+            }
+            submittedPatch = latestPatch;
+            await documentService.updateCloudIconCover(documentId, latestPatch, accessToken);
+            if (clearPendingIconCoverPatch(documentId, latestPatch)) {
+              acknowledgePendingSyncEdits(documentId);
+            }
+          });
         } catch (patchErr) {
           if (
             patchErr instanceof DocumentServiceApiError &&
@@ -460,7 +538,7 @@ export function useYjsPersistence(
             patchErr.status !== 429
           ) {
             console.warn('Dropping a rejected page icon/cover patch:', patchErr.message);
-            if (clearPendingIconCoverPatch(documentId, pendingIconCover)) {
+            if (submittedPatch && clearPendingIconCoverPatch(documentId, submittedPatch)) {
               acknowledgePendingSyncEdits(documentId);
             }
           } else {
