@@ -28,7 +28,7 @@ overrides:
   dompurify: 3.5.1
   'es-toolkit@1': 1.54.0
   glob: 14.0.6
-  'js-yaml@3': 3.15.2
+  'js-yaml@3': 3.15.3
   # Jest's jsdom environment pins parse5 7, whose only patched release for
   # GHSA-wp8c-jm64-5g84 is parse5 8.1.1; the parser API is unchanged.
   'parse5@7': 8.1.1
@@ -37,6 +37,7 @@ overrides:
   'minimatch@10': 11.0.9
   'picomatch@2': 2.3.2
   'source-map-js': 1.2.2
+  'ws@8': 8.23.4
   # eslint-config-next's ^8.56 range kept a second 8.72.2 copy whose
   # typescript-estree pulls vulnerable minimatch 10. Release the whole
   # coordinated set together; mixing plugin/parser versions is unsupported.
