@@ -38,6 +38,10 @@ overrides:
   'picomatch@2': 2.3.2
   'source-map-js': 1.2.2
   'ws@8': 8.23.4
+  # prosemirror-view 1.44.1+ dropped the lastClick.time guard from the post-focus
+  # selection restore, reverting Control+Home / Home pressed within 200ms of a
+  # focusing click back to the end of the document. Hold at 1.43.0 until fixed.
+  prosemirror-view: 1.43.0
   # eslint-config-next's ^8.56 range kept a second 8.72.2 copy whose
   # typescript-estree pulls vulnerable minimatch 10. Release the whole
   # coordinated set together; mixing plugin/parser versions is unsupported.
