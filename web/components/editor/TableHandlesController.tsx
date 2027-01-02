@@ -248,19 +248,38 @@ export const CustomTableHandlesController = <
   // Watch the wrapper instead so a horizontally scrolled-out cell hides its
   // column handle immediately. Unmounting TableHandle also triggers upstream's
   // useTableMenu cleanup to release an open column menu lock.
-  const [isCellVisible, setIsCellVisible] = useState(true);
+  const [visibility, setVisibility] = useState<{
+    cellElement: Element;
+    wrapper: HTMLElement;
+    visible: boolean;
+  } | null>(null);
+  const isCellVisible =
+    references.cellElement &&
+    references.wrapperElement &&
+    visibility?.cellElement === references.cellElement &&
+    visibility?.wrapper === references.wrapperElement
+      ? visibility.visible
+      : true;
   useLayoutEffect(() => {
     const cellElement = references.cellElement;
     const wrapper = references.wrapperElement;
 
     if (!cellElement || !wrapper) {
-      setIsCellVisible(true);
       return;
     }
 
     const updateVisibility = () => {
-      setIsCellVisible(
-        isCellWithinWrapper(cellElement.getBoundingClientRect(), wrapper.getBoundingClientRect())
+      const visible = isCellWithinWrapper(
+        cellElement.getBoundingClientRect(),
+        wrapper.getBoundingClientRect()
+      );
+      setVisibility((prev) =>
+        prev &&
+        prev.cellElement === cellElement &&
+        prev.wrapper === wrapper &&
+        prev.visible === visible
+          ? prev
+          : { cellElement, wrapper, visible }
       );
     };
 

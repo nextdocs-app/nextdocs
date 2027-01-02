@@ -290,4 +290,75 @@ describe('CustomTableHandlesController', () => {
 
     tableFrame.remove();
   });
+
+  it('keeps the column handle mounted while dragging a column out of the wrapper', () => {
+    const { tableFrame, wrapper, tbody, cell } = createTableDom();
+    document.body.append(tableFrame);
+
+    const rect = (left: number, right: number) =>
+      ({ left, right, top: 0, bottom: 20, width: right - left, height: 20 }) as DOMRect;
+    cell.getBoundingClientRect = () => rect(-100, -60);
+    tbody.getBoundingClientRect = () => rect(60, 200);
+    wrapper.getBoundingClientRect = () => rect(60, 200);
+
+    mockReorderState = {
+      blockId: 'table-1',
+      axis: 'column',
+      anchorCell: { row: 0, col: 0 },
+      mousePos: 120,
+    };
+    mockNodeDOM.mockImplementation((pos: number) => (pos === 1 ? tableFrame : cell));
+    (useExtensionState as jest.Mock).mockReturnValue({
+      kind: 'hover',
+      blockId: 'table-1',
+      cell: { row: 0, col: 0 },
+      edges: { row: false, column: false },
+    });
+
+    render(<CustomTableHandlesController />);
+
+    expect(screen.getByTestId('table-handle-column')).toBeDefined();
+    expect(screen.queryByTestId('table-handle-row')).toBeNull();
+
+    tableFrame.remove();
+  });
+
+  it('treats a newly hovered cell as visible after another cell scrolled out', () => {
+    const { tableFrame, wrapper, tbody, cell } = createTableDom();
+    const secondCell = document.createElement('td');
+    tableFrame.querySelector('tr')!.append(secondCell);
+    document.body.append(tableFrame);
+
+    const rect = (left: number, right: number) =>
+      ({ left, right, top: 0, bottom: 20, width: right - left, height: 20 }) as DOMRect;
+    cell.getBoundingClientRect = () => rect(-100, -60);
+    secondCell.getBoundingClientRect = () => rect(80, 120);
+    tbody.getBoundingClientRect = () => rect(60, 200);
+    wrapper.getBoundingClientRect = () => rect(60, 200);
+
+    let activeCell: Element = cell;
+    mockNodeDOM.mockImplementation((pos: number) => (pos === 1 ? tableFrame : activeCell));
+    (useExtensionState as jest.Mock).mockReturnValue({
+      kind: 'hover',
+      blockId: 'table-1',
+      cell: { row: 0, col: 0 },
+      edges: { row: false, column: false },
+    });
+
+    const { rerender } = render(<CustomTableHandlesController />);
+    expect(screen.queryByTestId('table-handle-column')).toBeNull();
+
+    activeCell = secondCell;
+    (useExtensionState as jest.Mock).mockReturnValue({
+      kind: 'hover',
+      blockId: 'table-1',
+      cell: { row: 0, col: 1 },
+      edges: { row: false, column: false },
+    });
+
+    rerender(<CustomTableHandlesController />);
+    expect(screen.getByTestId('table-handle-column')).toBeDefined();
+
+    tableFrame.remove();
+  });
 });
