@@ -3,6 +3,7 @@ import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import * as Y from '@y/y';
 import { getYjsStringMap } from '@/lib/yjs.util';
+import { YJS_META_MAP_KEY, YJS_META_PAGE_WIDTH_KEY } from '@/lib/document-meta-sync.util';
 import documentReducer from '@/stores/document/document.slice';
 import { useDocument } from '@/hooks/useDocument.hook';
 import { documentService, DocumentServiceApiError } from '@/services/document.service';
@@ -1205,6 +1206,142 @@ describe('useDocument', () => {
       await waitFor(() => {
         expect(result.current.meta?.icon).toEqual({ type: 'emoji', value: '🥈' });
       });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('should keep a newer page width when an icon write rolls back', async () => {
+    const ydoc = new Y.Doc();
+    const meta = {
+      title: 'Cloud Document',
+      pageWidth: 'DEFAULT' as const,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    getCloudDocumentSpy.mockResolvedValue({ ydoc, meta });
+    let rejectIcon!: (reason?: unknown) => void;
+    const iconWrite = new Promise<void>((_, reject) => {
+      rejectIcon = reject;
+    });
+    iconWrite.catch(() => {});
+    updateCloudIconCoverSpy.mockReturnValueOnce(iconWrite).mockResolvedValueOnce(undefined);
+    updateMetadataSpy.mockResolvedValue(undefined);
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useDocument('icon-width-rollback-id'), {
+        wrapper: createWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      await act(async () => {
+        result.current.updateIcon({ type: 'emoji', value: '🚀' });
+      });
+      await act(async () => {
+        result.current.updatePageWidth('WIDE');
+      });
+
+      await waitFor(() => {
+        expect(result.current.meta?.pageWidth).toBe('WIDE');
+      });
+
+      await act(async () => {
+        rejectIcon(new Error('durable boom'));
+        await iconWrite.catch(() => {});
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+
+      await waitFor(() => {
+        expect(result.current.meta?.icon).toBeUndefined();
+      });
+      expect(result.current.meta?.pageWidth).toBe('WIDE');
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('should restore a collaborator-applied page width after a rejected local selection', async () => {
+    const ydoc = new Y.Doc();
+    const meta = {
+      title: 'Cloud Document',
+      pageWidth: 'DEFAULT' as const,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    getCloudDocumentSpy.mockResolvedValue({ ydoc, meta });
+    let resolveWidth!: () => void;
+    const widthWrite = new Promise<void>((resolve) => {
+      resolveWidth = resolve;
+    });
+    updateCloudIconCoverSpy.mockReturnValueOnce(widthWrite);
+    updateMetadataSpy.mockResolvedValue(undefined);
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useDocument('collab-width-baseline-id'), {
+        wrapper: createWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      await act(async () => {
+        result.current.updatePageWidth('WIDE');
+      });
+      expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('WIDE');
+
+      // Collaborator changes the width through the shared Yjs meta map while
+      // the local WIDE PATCH is still in flight.
+      act(() => {
+        getYjsStringMap(ydoc, YJS_META_MAP_KEY).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+      });
+      await waitFor(() => {
+        expect(result.current.meta?.pageWidth).toBe('FULL');
+      });
+
+      // The earlier local success lands late but must not take over the
+      // collaborator's applied width or become the accepted baseline.
+      await act(async () => {
+        resolveWidth();
+        await widthWrite;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(result.current.meta?.pageWidth).toBe('FULL');
+      expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
+
+      let rejectNext!: (reason?: unknown) => void;
+      const nextWrite = new Promise<void>((_, reject) => {
+        rejectNext = reject;
+      });
+      nextWrite.catch(() => {});
+      updateCloudIconCoverSpy.mockReturnValueOnce(nextWrite);
+
+      await act(async () => {
+        result.current.updatePageWidth('DEFAULT');
+      });
+      await waitFor(() => {
+        expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe(
+          'DEFAULT'
+        );
+      });
+
+      await act(async () => {
+        rejectNext(new Error('403 Forbidden'));
+        await nextWrite.catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      await waitFor(() => {
+        expect(result.current.meta?.pageWidth).toBe('FULL');
+      });
+      expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
     } finally {
       consoleErrorSpy.mockRestore();
     }
@@ -2739,6 +2876,61 @@ describe('useDocument', () => {
     });
 
     consoleErrorSpy.mockRestore();
+  });
+
+  it('should keep a newer page width when a title write rolls back', async () => {
+    const ydoc = new Y.Doc();
+    const meta = {
+      title: 'Test',
+      pageWidth: 'DEFAULT' as const,
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    getCloudDocumentSpy.mockResolvedValue({ ydoc, meta });
+    let rejectTitle!: (reason?: unknown) => void;
+    const titleWrite = new Promise<void>((_, reject) => {
+      rejectTitle = reject;
+    });
+    titleWrite.catch(() => {});
+    updateCloudMetadataSpy.mockReturnValueOnce(titleWrite);
+    updateCloudIconCoverSpy.mockResolvedValue(undefined);
+    updateMetadataSpy.mockResolvedValue(undefined);
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { result } = renderHook(() => useDocument('title-width-rollback-id'), {
+        wrapper: createWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.isLoading).toBe(false);
+      });
+
+      await act(async () => {
+        result.current.updateMeta({ title: 'Updated' });
+      });
+      await act(async () => {
+        result.current.updatePageWidth('WIDE');
+      });
+
+      await waitFor(() => {
+        expect(result.current.meta?.pageWidth).toBe('WIDE');
+      });
+
+      await act(async () => {
+        rejectTitle(new Error('title boom'));
+        await titleWrite.catch(() => {});
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+
+      await waitFor(() => {
+        expect(result.current.meta?.title).toBe('Test');
+      });
+      expect(result.current.meta?.pageWidth).toBe('WIDE');
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 
   it('should not dispatch stale responses when id changes', async () => {

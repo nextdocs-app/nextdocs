@@ -2,6 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import * as Y from '@y/y';
 import { useDocumentPageWidth } from '@/hooks/useDocumentPageWidth.hook';
 import { YJS_META_MAP_KEY, YJS_META_PAGE_WIDTH_KEY } from '@/lib/document-meta-sync.util';
+import {
+  resetDocumentMetaWriteQueuesForTests,
+  runReplayMetaWrite,
+} from '@/lib/document-meta-write-queue.util';
 import { dispatchDocumentMetaUpdated } from '@/lib/document-meta-event.util';
 import {
   mergePendingIconCoverPatch,
@@ -10,6 +14,7 @@ import {
   readPendingSyncEdits,
   writePendingSyncEdits,
 } from '@/lib/offline-sync.util';
+import { queuePendingCloudCreate } from '@/lib/pending-cloud-create.util';
 import { getYjsStringMap } from '@/lib/yjs.util';
 import { documentService, type DocumentAccessLevel } from '@/services/document.service';
 import type { DocumentMeta, DocumentPageWidth } from '@/types/document.types';
@@ -62,6 +67,7 @@ function setup(
     accessToken?: string | null;
     isOnline?: boolean;
     isSharedDocument?: boolean;
+    userId?: string | null;
   } = {}
 ) {
   const ydoc = new Y.Doc();
@@ -78,6 +84,7 @@ function setup(
         dispatch: dispatch as never,
         resolvedDocumentId: docId,
         resolvedDocumentIdRef,
+        userId: overrides.userId === undefined ? 'user-1' : overrides.userId,
         isAuthenticated: overrides.isAuthenticated ?? true,
         accessToken: overrides.accessToken === undefined ? 'token' : overrides.accessToken,
         isOnline: overrides.isOnline ?? true,
@@ -106,6 +113,7 @@ function setup(
 }
 
 beforeEach(() => {
+  resetDocumentMetaWriteQueuesForTests();
   window.localStorage.clear();
   jest.clearAllMocks();
 });
@@ -234,6 +242,31 @@ describe('useDocumentPageWidth', () => {
     );
   });
 
+  it('waits for an active replay meta write before sending a direct width PATCH', async () => {
+    const replay = deferred<void>();
+    const replayWrite = jest.fn(() => replay.promise);
+    const replayPromise = runReplayMetaWrite(documentId, replayWrite);
+    await waitFor(() => {
+      expect(replayWrite).toHaveBeenCalledTimes(1);
+    });
+
+    const { result } = setup();
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+    expect(documentService.updateCloudIconCover).not.toHaveBeenCalled();
+
+    replay.resolve(undefined);
+    await expect(replayPromise).resolves.toBeUndefined();
+    await waitFor(() => {
+      expect(documentService.updateCloudIconCover).toHaveBeenCalledWith(
+        documentId,
+        { pageWidth: 'WIDE' },
+        'token'
+      );
+    });
+  });
+
   it('rolls back only pageWidth on failure without clobbering a newer collaborator title', async () => {
     const request = deferred<void>();
     (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(request.promise);
@@ -271,6 +304,113 @@ describe('useDocumentPageWidth', () => {
         pageWidth: 'DEFAULT',
       })
     );
+  });
+
+  it('queues width edits for replay while the document still has a pending create', async () => {
+    queuePendingCloudCreate({ id: documentId, userId: 'user-1', parentId: null });
+    const { result } = setup({ isOnline: true });
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch(documentId)).toEqual({ pageWidth: 'WIDE' });
+    });
+    expect(readPendingSyncEdits(documentId)).toBe(1);
+    expect(documentService.updateCloudIconCover).not.toHaveBeenCalled();
+    expect(documentService.updatePublicIconCover).not.toHaveBeenCalled();
+    expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+      pageWidth: 'WIDE',
+    });
+  });
+
+  it('restores the last accepted width when all overlapping PATCHes are rejected', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { ydoc, dispatch, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+      result.current.updatePageWidth('FULL');
+    });
+    dispatch.mockClear();
+    (dispatchDocumentMetaUpdated as jest.Mock).mockClear();
+
+    first.reject(new Error('403 Forbidden'));
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dispatch).not.toHaveBeenCalled();
+
+    second.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payload: expect.objectContaining({ pageWidth: 'DEFAULT' }),
+        })
+      );
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('DEFAULT');
+  });
+
+  it('keeps an offline edit for another document alive after switching documents', async () => {
+    let resolveMirror: (() => void) | undefined;
+    (documentService.updateMetadata as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveMirror = resolve;
+        })
+    );
+    const { result, metaRef, ydocRef, resolvedDocumentIdRef, rerender } = setup({
+      isOnline: false,
+    });
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+
+    const nextYdoc = new Y.Doc();
+    resolvedDocumentIdRef.current = 'doc-width-2';
+    ydocRef.current = nextYdoc;
+    metaRef.current = baseMeta({ title: 'Other doc', pageWidth: 'FULL' });
+    rerender({ docId: 'doc-width-2' });
+
+    resolveMirror?.();
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch(documentId)).toEqual({ pageWidth: 'WIDE' });
+    });
+    expect(readPendingSyncEdits(documentId)).toBe(1);
+    expect(readPendingIconCoverPatch('doc-width-2')).toBeNull();
+  });
+
+  it('skips stale local and queued fallbacks after a newer width write succeeds', async () => {
+    const first = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(first.promise);
+    const { result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+    act(() => {
+      result.current.updatePageWidth('FULL');
+    });
+    await waitFor(() => {
+      expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+        pageWidth: 'FULL',
+      });
+    });
+    (documentService.updateMetadata as jest.Mock).mockClear();
+
+    first.reject(new TypeError('Failed to fetch'));
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(documentService.updateMetadata).not.toHaveBeenCalled();
+    expect(readPendingIconCoverPatch(documentId)).toBeNull();
+    expect(readPendingSyncEdits(documentId)).toBe(0);
   });
 
   it('queues offline width edits in the icon/cover queue for signed-in users', async () => {
@@ -364,7 +504,7 @@ describe('useDocumentPageWidth', () => {
     nowSpy.mockRestore();
   });
 
-  it('uses the public endpoint for edit-link guests and never queues offline', async () => {
+  it('uses the public endpoint for edit-link guests and queues offline width edits for replay', async () => {
     const onlineGuest = setup({
       isAuthenticated: false,
       accessToken: null,
@@ -378,6 +518,7 @@ describe('useDocumentPageWidth', () => {
     expect(documentService.updatePublicIconCover).toHaveBeenCalledWith(documentId, {
       pageWidth: 'FULL',
     });
+    expect(readPendingIconCoverPatch(documentId)).toBeNull();
 
     const offlineGuest = setup({
       isAuthenticated: false,
@@ -390,10 +531,12 @@ describe('useDocumentPageWidth', () => {
       offlineGuest.result.current.updatePageWidth('WIDE');
     });
     await waitFor(() => {
-      expect(documentService.updateMetadata).toHaveBeenCalled();
+      expect(readPendingIconCoverPatch(documentId)).toEqual({ pageWidth: 'WIDE' });
     });
-    expect(readPendingIconCoverPatch(documentId)).toBeNull();
-    expect(readPendingSyncEdits(documentId)).toBe(0);
+    expect(readPendingSyncEdits(documentId)).toBe(1);
+    expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+      pageWidth: 'WIDE',
+    });
   });
 
   it('ignores writes for read-only documents and invalid values', () => {
@@ -409,5 +552,226 @@ describe('useDocumentPageWidth', () => {
       editable.result.current.updatePageWidth('GIANT' as DocumentPageWidth);
     });
     expect(editable.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not commit the accepted width when the offline queue write fails, and rolls back', async () => {
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (key.startsWith('nextdocs:pending-icon-cover:')) {
+        throw new Error('quota exceeded');
+      }
+      return originalSetItem.call(this, key, value);
+    });
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { ydoc, dispatch, metaRef, result } = setup({ isOnline: false });
+
+      act(() => {
+        result.current.updatePageWidth('WIDE');
+      });
+
+      await waitFor(() => {
+        expect(metaRef.current?.pageWidth).toBe('DEFAULT');
+      });
+      expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('DEFAULT');
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payload: expect.objectContaining({ pageWidth: 'DEFAULT' }),
+        })
+      );
+      expect(readPendingIconCoverPatch(documentId)).toBeNull();
+    } finally {
+      setItemSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('follows a direct metaRef collaborator width before the next selection rollback', async () => {
+    const { ydoc, metaRef, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+    await waitFor(() => {
+      expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+        pageWidth: 'WIDE',
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Collaborator metadata change applied without the Yjs observer callback.
+    metaRef.current = baseMeta({ pageWidth: 'FULL' });
+
+    // Selecting the already-displayed width is a no-op locally but must still
+    // sync the accepted baseline to the collaborator value.
+    act(() => {
+      result.current.updatePageWidth('FULL');
+    });
+
+    const rejected = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(rejected.promise);
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+    rejected.reject(new Error('403 Forbidden'));
+
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('FULL');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
+  });
+
+  it('updates the baseline from an applied collaborator width without accepting an overlapping write', async () => {
+    const request = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(request.promise);
+    const { ydoc, metaRef, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+    });
+
+    metaRef.current = baseMeta({ pageWidth: 'FULL' });
+    getYjsStringMap(ydoc, YJS_META_MAP_KEY).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+    act(() => {
+      result.current.onRemotePageWidthApplied('FULL');
+    });
+
+    request.resolve(undefined);
+    await waitFor(() => {
+      expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+        pageWidth: 'WIDE',
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The late success of the overlapped local write must not overwrite the
+    // collaborator's applied width or mark that write as accepted.
+    expect(metaRef.current?.pageWidth).toBe('FULL');
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
+
+    const rejected = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(rejected.promise);
+    act(() => {
+      result.current.updatePageWidth('DEFAULT');
+    });
+    rejected.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('FULL');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
+  });
+
+  it('reconciles an earlier write that succeeds after a newer write rolls back', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { ydoc, dispatch, metaRef, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+      result.current.updatePageWidth('FULL');
+    });
+    dispatch.mockClear();
+    (dispatchDocumentMetaUpdated as jest.Mock).mockClear();
+
+    second.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('DEFAULT');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('DEFAULT');
+
+    first.resolve(undefined);
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('WIDE');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('WIDE');
+    expect(dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ pageWidth: 'WIDE' }),
+      })
+    );
+
+    // The reconciled width is now the accepted baseline for later rollbacks.
+    const third = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock).mockReturnValueOnce(third.promise);
+    act(() => {
+      result.current.updatePageWidth('FULL');
+    });
+    third.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('WIDE');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('WIDE');
+  });
+
+  it('does not let a late earlier success overwrite a newer pending local write', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { ydoc, metaRef, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+      result.current.updatePageWidth('FULL');
+    });
+
+    first.resolve(undefined);
+    await waitFor(() => {
+      expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+        pageWidth: 'WIDE',
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The newer FULL selection is still optimistic and must stay displayed.
+    expect(metaRef.current?.pageWidth).toBe('FULL');
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
+
+    second.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('WIDE');
+    });
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('WIDE');
+  });
+
+  it('does not reconcile a late earlier success over a collaborator update after rollback', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    (documentService.updateCloudIconCover as jest.Mock)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { ydoc, metaRef, result } = setup();
+
+    act(() => {
+      result.current.updatePageWidth('WIDE');
+      result.current.updatePageWidth('FULL');
+    });
+
+    second.reject(new Error('403 Forbidden'));
+    await waitFor(() => {
+      expect(metaRef.current?.pageWidth).toBe('DEFAULT');
+    });
+
+    metaRef.current = baseMeta({ pageWidth: 'FULL' });
+    getYjsStringMap(ydoc, YJS_META_MAP_KEY).set(YJS_META_PAGE_WIDTH_KEY, 'FULL');
+
+    first.resolve(undefined);
+    await waitFor(() => {
+      expect(documentService.updateMetadata).toHaveBeenCalledWith(documentId, {
+        pageWidth: 'WIDE',
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(metaRef.current?.pageWidth).toBe('FULL');
+    expect(getYjsStringMap(ydoc, YJS_META_MAP_KEY).get(YJS_META_PAGE_WIDTH_KEY)).toBe('FULL');
   });
 });

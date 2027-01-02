@@ -104,7 +104,9 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
       const seq = updateMetaSeqRef.current + 1;
       updateMetaSeqRef.current = seq;
 
-      const previousMeta = { ...currentMeta };
+      const previousIcon = currentMeta.icon;
+      const previousCover = currentMeta.cover;
+      const previousUpdatedAt = currentMeta.updatedAt;
       const appliedMeta = apply(currentMeta);
 
       // Sanitize once before fan-out: picker output mirrors into Yjs before REST
@@ -117,9 +119,9 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         ? sanitizeDocumentCover(appliedMeta.cover)
         : undefined;
       const iconChanged =
-        JSON.stringify(appliedMeta.icon ?? null) !== JSON.stringify(previousMeta.icon ?? null);
+        JSON.stringify(appliedMeta.icon ?? null) !== JSON.stringify(previousIcon ?? null);
       const coverChanged =
-        JSON.stringify(appliedMeta.cover ?? null) !== JSON.stringify(previousMeta.cover ?? null);
+        JSON.stringify(appliedMeta.cover ?? null) !== JSON.stringify(previousCover ?? null);
       if (iconChanged && appliedMeta.icon !== undefined && sanitizedIcon === undefined) {
         console.warn('Ignoring invalid page icon update: sanitization rejected the value.');
         return;
@@ -138,10 +140,8 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
       // Re-sanitized so a stale pre-validation payload never rebroadcasts
       // garbage (the observer would ignore it, but peers should not see the
       // transaction at all).
-      const prevIcon = previousMeta.icon ? (sanitizeDocumentIcon(previousMeta.icon) ?? null) : null;
-      const prevCover = previousMeta.cover
-        ? (sanitizeDocumentCover(previousMeta.cover) ?? null)
-        : null;
+      const prevIcon = previousIcon ? (sanitizeDocumentIcon(previousIcon) ?? null) : null;
+      const prevCover = previousCover ? (sanitizeDocumentCover(previousCover) ?? null) : null;
       const prevIconJson = prevIcon ? JSON.stringify(prevIcon) : null;
       const prevCoverJson = prevCover ? JSON.stringify(prevCover) : null;
 
@@ -233,27 +233,38 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         refreshSession,
         rollback: () => {
           if (updateMetaSeqRef.current === seq) {
+            const rollbackValues: Partial<DocumentMeta> = {};
+            if (iconChanged) {
+              rollbackValues.icon = previousIcon;
+            }
+            if (coverChanged) {
+              rollbackValues.cover = previousCover;
+            }
+            const revertedMeta: DocumentMeta = {
+              ...(metaRef.current ?? currentMeta),
+              ...rollbackValues,
+              updatedAt: previousUpdatedAt,
+            };
+            metaRef.current = revertedMeta;
             // Spread alone omits absent keys, which would leave an optimistic
-            // add in place; pass icon/cover explicitly so rolling back an add
-            // clears it (explicit undefined) rather than keeping it.
+            // add in place; pass changed icon/cover explicitly so rolling back
+            // an add clears it (explicit undefined) rather than keeping it.
             dispatch(
               updateMetaAction({
-                ...previousMeta,
-                icon: previousMeta.icon,
-                cover: previousMeta.cover,
-                updatedAt: previousMeta.updatedAt,
+                ...rollbackValues,
+                updatedAt: previousUpdatedAt,
               })
             );
             // Local trees/breadcrumbs only listen to the fan-out event, so
             // they need it too — otherwise the local sidebar keeps the
             // rejected icon even though the header was fixed.
-            dispatchDocumentMetaUpdated(resolvedDocumentId, previousMeta);
+            dispatchDocumentMetaUpdated(resolvedDocumentId, revertedMeta);
             // Undo everywhere, not just locally: the optimistic Yjs mirror
             // already broadcast the rejected value to collaborators.
             revertIconCoverInYjs(
               ydocRef.current,
-              prevIconJson,
-              prevCoverJson,
+              iconChanged ? prevIconJson : undefined,
+              coverChanged ? prevCoverJson : undefined,
               lastLocalIconRef,
               lastLocalCoverRef
             );

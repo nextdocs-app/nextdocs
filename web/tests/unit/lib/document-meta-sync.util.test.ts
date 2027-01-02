@@ -208,7 +208,7 @@ describe('persistMetaWrite', () => {
     const clearBackoff = jest.fn();
     const rollback = jest.fn();
 
-    persistMetaWrite({
+    const result = persistMetaWrite({
       remoteWrite: null,
       mirrorRemote: jest.fn().mockResolvedValue(undefined),
       persistLocal,
@@ -229,8 +229,123 @@ describe('persistMetaWrite', () => {
     await waitFor(() => {
       expect(queuePendingPatch).toHaveBeenCalledTimes(1);
     });
+    await expect(result).resolves.toBe(true);
     expect(clearBackoff).not.toHaveBeenCalled();
     expect(rollback).not.toHaveBeenCalled();
+  });
+
+  it('resolves true only after async remote success and queue callbacks finish', async () => {
+    const remote = deferred<unknown>();
+    const onRemoteSuccess = deferred<void>();
+    const onRemoteSuccessMock = jest.fn(() => onRemoteSuccess.promise);
+    const result = persistMetaWrite({
+      remoteWrite: remote.promise,
+      mirrorRemote: jest.fn().mockResolvedValue(undefined),
+      persistLocal: jest.fn().mockResolvedValue(undefined),
+      queuePendingSync: jest.fn(),
+      triggerBackoff: jest.fn(),
+      clearBackoff: jest.fn(),
+      onRemoteSuccess: onRemoteSuccessMock,
+      rollback: jest.fn(),
+      logScope: 'metadata update',
+    });
+
+    let settled = false;
+    void result.then(() => {
+      settled = true;
+    });
+
+    remote.resolve(undefined);
+    await waitFor(() => {
+      expect(onRemoteSuccessMock).toHaveBeenCalledTimes(1);
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    onRemoteSuccess.resolve(undefined);
+    await expect(result).resolves.toBe(true);
+  });
+
+  it('resolves false and rolls back when a local fallback queue write rejects', async () => {
+    const remote = deferred<unknown>();
+    const rollback = jest.fn();
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const result = persistMetaWrite({
+      remoteWrite: remote.promise,
+      mirrorRemote: jest.fn().mockResolvedValue(undefined),
+      persistLocal: jest.fn().mockResolvedValue(undefined),
+      queuePendingSync: jest.fn(),
+      queuePendingPatch: jest.fn().mockRejectedValue(new Error('queue unavailable')),
+      triggerBackoff: jest.fn(),
+      clearBackoff: jest.fn(),
+      rollback,
+      logScope: 'page width update',
+    });
+
+    remote.reject(new TypeError('Failed to fetch'));
+
+    await expect(result).resolves.toBe(false);
+    expect(rollback).toHaveBeenCalledTimes(1);
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('resolves false and rolls back when a local-only patch queue callback rejects', async () => {
+    const rollback = jest.fn();
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const result = persistMetaWrite({
+      remoteWrite: null,
+      mirrorRemote: jest.fn().mockResolvedValue(undefined),
+      persistLocal: jest.fn().mockResolvedValue(undefined),
+      queuePendingSync: jest.fn(),
+      queuePendingPatch: jest.fn().mockRejectedValue(new Error('quota exceeded')),
+      triggerBackoff: jest.fn(),
+      clearBackoff: jest.fn(),
+      rollback,
+      logScope: 'page width update',
+    });
+
+    await expect(result).resolves.toBe(false);
+    expect(rollback).toHaveBeenCalledTimes(1);
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('resolves false and rolls back when the remote success hook rejects', async () => {
+    const rollback = jest.fn();
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const result = persistMetaWrite({
+      remoteWrite: Promise.resolve(undefined),
+      mirrorRemote: jest.fn().mockResolvedValue(undefined),
+      persistLocal: jest.fn().mockResolvedValue(undefined),
+      queuePendingSync: jest.fn(),
+      triggerBackoff: jest.fn(),
+      clearBackoff: jest.fn(),
+      onRemoteSuccess: jest.fn().mockRejectedValue(new Error('clear failed')),
+      rollback,
+      logScope: 'page width update',
+    });
+
+    await expect(result).resolves.toBe(false);
+    expect(rollback).toHaveBeenCalledTimes(1);
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('settles false without rejecting when rollback itself throws', async () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const result = persistMetaWrite({
+      remoteWrite: Promise.reject(new Error('403 Forbidden')),
+      mirrorRemote: jest.fn().mockResolvedValue(undefined),
+      persistLocal: jest.fn().mockResolvedValue(undefined),
+      queuePendingSync: jest.fn(),
+      triggerBackoff: jest.fn(),
+      clearBackoff: jest.fn(),
+      rollback: jest.fn(() => {
+        throw new Error('rollback failed');
+      }),
+      logScope: 'page width update',
+    });
+
+    await expect(result).resolves.toBe(false);
+    consoleErrorSpy.mockRestore();
   });
 });
 

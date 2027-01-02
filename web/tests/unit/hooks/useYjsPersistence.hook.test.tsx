@@ -19,6 +19,10 @@ import {
   writePendingSyncEdits,
 } from '@/lib/offline-sync.util';
 import { getPendingCloudCreate, queuePendingCloudCreate } from '@/lib/pending-cloud-create.util';
+import {
+  resetDocumentMetaWriteQueuesForTests,
+  runDirectPageWidthWrite,
+} from '@/lib/document-meta-write-queue.util';
 import { useAuth } from '../../../hooks/useAuth.hook';
 import { useNetworkStatus } from '../../../hooks/useNetworkStatus.hook';
 
@@ -44,6 +48,7 @@ describe('useYjsPersistence', () => {
   let saveDocumentSpy: jest.SpyInstance;
   let updateCloudIconCoverSpy: jest.SpyInstance;
   let updateCloudMetadataSpy: jest.SpyInstance;
+  let updatePublicIconCoverSpy: jest.SpyInstance;
   let updatePublicMetadataSpy: jest.SpyInstance;
   let isPublicLinkDocumentSpy: jest.SpyInstance;
   let emitLocalDocumentsChangedSpy: jest.SpyInstance;
@@ -52,6 +57,7 @@ describe('useYjsPersistence', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers();
+    resetDocumentMetaWriteQueuesForTests();
     window.localStorage.clear();
     getCurrentUserIdSpy = jest.spyOn(documentService, 'getCurrentUserId').mockReturnValue('user-1');
     loadDocumentSpy = jest.spyOn(documentService, 'loadDocument').mockResolvedValue(null);
@@ -62,6 +68,9 @@ describe('useYjsPersistence', () => {
     updateCloudMetadataSpy = jest
       .spyOn(documentService, 'updateCloudMetadata')
       .mockImplementation(jest.fn());
+    updatePublicIconCoverSpy = jest
+      .spyOn(documentService, 'updatePublicIconCover')
+      .mockResolvedValue(undefined);
     updatePublicMetadataSpy = jest
       .spyOn(documentService, 'updatePublicMetadata')
       .mockResolvedValue(undefined);
@@ -83,12 +92,14 @@ describe('useYjsPersistence', () => {
   });
 
   afterEach(() => {
+    resetDocumentMetaWriteQueuesForTests();
     jest.useRealTimers();
     window.localStorage.clear();
     loadDocumentSpy.mockRestore();
     saveDocumentSpy.mockRestore();
     updateCloudIconCoverSpy.mockRestore();
     updateCloudMetadataSpy.mockRestore();
+    updatePublicIconCoverSpy.mockRestore();
     updatePublicMetadataSpy.mockRestore();
     isPublicLinkDocumentSpy.mockRestore();
     emitLocalDocumentsChangedSpy.mockRestore();
@@ -1018,6 +1029,133 @@ describe('useYjsPersistence', () => {
     expect(readPendingMetaPatch('public', 'guest-title')).toBeNull();
   });
 
+  it('replays a queued guest page width through the public icon/cover endpoint', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Shared',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: false,
+      accessToken: null,
+      refresh: mockRefreshSession,
+    });
+    isPublicLinkDocumentSpy.mockReturnValue(true);
+    mergePendingIconCoverPatch('guest-width', { pageWidth: 'WIDE' });
+    writePendingSyncEdits('guest-width', 1);
+
+    const { result } = renderHook(() => useYjsPersistence('guest-width', ydoc, meta), {
+      wrapper,
+    });
+
+    await waitFor(() => {
+      expect(updatePublicIconCoverSpy).toHaveBeenCalledWith('guest-width', {
+        pageWidth: 'WIDE',
+      });
+    });
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch('guest-width')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
+  it('keeps a queued guest page width after a connectivity failure', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Shared',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: false,
+      accessToken: null,
+      refresh: mockRefreshSession,
+    });
+    isPublicLinkDocumentSpy.mockReturnValue(true);
+    updatePublicIconCoverSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+    mergePendingIconCoverPatch('guest-width-retry', { pageWidth: 'FULL' });
+    writePendingSyncEdits('guest-width-retry', 1);
+
+    const { result } = renderHook(() => useYjsPersistence('guest-width-retry', ydoc, meta), {
+      wrapper,
+    });
+
+    await waitFor(() => {
+      expect(updatePublicIconCoverSpy).toHaveBeenCalledWith('guest-width-retry', {
+        pageWidth: 'FULL',
+      });
+    });
+    expect(readPendingIconCoverPatch('guest-width-retry')).toEqual({ pageWidth: 'FULL' });
+    expect(result.current.pendingEdits).toBeGreaterThan(0);
+  });
+
+  it('keeps a queued guest page width after a server error without retrying immediately', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Shared',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: false,
+      accessToken: null,
+      refresh: mockRefreshSession,
+    });
+    isPublicLinkDocumentSpy.mockReturnValue(true);
+    updatePublicIconCoverSpy.mockRejectedValue(new DocumentServiceApiError('Server error', 500));
+    mergePendingIconCoverPatch('guest-width-error', { pageWidth: 'WIDE' });
+    writePendingSyncEdits('guest-width-error', 1);
+
+    renderHook(() => useYjsPersistence('guest-width-error', ydoc, meta), { wrapper });
+
+    await waitFor(() => {
+      expect(updatePublicIconCoverSpy).toHaveBeenCalledWith('guest-width-error', {
+        pageWidth: 'WIDE',
+      });
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(20);
+    });
+    expect(updatePublicIconCoverSpy).toHaveBeenCalledTimes(1);
+    expect(readPendingIconCoverPatch('guest-width-error')).toEqual({ pageWidth: 'WIDE' });
+    expect(readPendingSyncEdits('guest-width-error')).toBe(1);
+  });
+
+  it('drops a permanently rejected guest page width instead of retrying', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Shared',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: false,
+      accessToken: null,
+      refresh: mockRefreshSession,
+    });
+    isPublicLinkDocumentSpy.mockReturnValue(true);
+    updatePublicIconCoverSpy.mockRejectedValue(new DocumentServiceApiError('Forbidden', 403));
+    mergePendingIconCoverPatch('guest-width-rejected', { pageWidth: 'WIDE' });
+    writePendingSyncEdits('guest-width-rejected', 1);
+
+    const { result } = renderHook(() => useYjsPersistence('guest-width-rejected', ydoc, meta), {
+      wrapper,
+    });
+
+    await waitFor(() => {
+      expect(updatePublicIconCoverSpy).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch('guest-width-rejected')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
   it('does not consume a content marker another tab queued', async () => {
     const ydoc = new Y.Doc();
     const meta: DocumentMeta = {
@@ -1362,6 +1500,264 @@ describe('useYjsPersistence', () => {
     });
     await waitFor(() => {
       expect(readPendingIconCoverPatch('icon-race')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
+  it('replays the latest queued icon/cover patch after the queued title replay', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Original',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: true,
+      accessToken: 'token-1',
+      user: { id: 'user-1' },
+    });
+    (useNetworkStatus as jest.Mock).mockReturnValue({ isOnline: true, isOffline: false });
+    saveDocumentSpy.mockResolvedValue(undefined);
+
+    let releaseTitle!: () => void;
+    updateCloudMetadataSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseTitle = resolve;
+        })
+    );
+    updateCloudIconCoverSpy.mockResolvedValue(undefined);
+
+    const initialPatch = {
+      icon: { type: 'emoji' as const, value: '📝' },
+      pageWidth: 'WIDE' as const,
+    };
+    const latestPatch = {
+      icon: { type: 'emoji' as const, value: '🔥' },
+      pageWidth: 'FULL' as const,
+    };
+
+    writePendingMetaPatch('user-1', 'signed-reread', { title: 'Renamed' });
+    mergePendingIconCoverPatch('signed-reread', initialPatch);
+    writePendingSyncEdits('signed-reread', 2);
+
+    const { result } = renderHook(
+      () => useYjsPersistence('signed-reread', ydoc, meta, false, true, 'OWNER', true),
+      { wrapper }
+    );
+
+    await waitFor(() => {
+      expect(updateCloudMetadataSpy).toHaveBeenCalledWith(
+        'signed-reread',
+        { title: 'Renamed' },
+        'token-1'
+      );
+    });
+
+    // A newer icon and width merge into the queued patch while the title PATCH is
+    // still in flight; the replay must not send the superseded snapshot.
+    act(() => {
+      mergePendingIconCoverPatch('signed-reread', latestPatch);
+    });
+
+    expect(updateCloudIconCoverSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseTitle();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(updateCloudIconCoverSpy).toHaveBeenCalledWith('signed-reread', latestPatch, 'token-1');
+    });
+    expect(updateCloudIconCoverSpy).not.toHaveBeenCalledWith(
+      'signed-reread',
+      initialPatch,
+      'token-1'
+    );
+    await waitFor(() => {
+      expect(readPendingMetaPatch('user-1', 'signed-reread')).toBeNull();
+      expect(readPendingIconCoverPatch('signed-reread')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
+  it('replays the latest queued guest icon/cover patch after the guest title replay', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Shared',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: false,
+      accessToken: null,
+      refresh: mockRefreshSession,
+    });
+    isPublicLinkDocumentSpy.mockReturnValue(true);
+
+    let releaseTitle!: () => void;
+    updatePublicMetadataSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseTitle = resolve;
+        })
+    );
+    updatePublicIconCoverSpy.mockResolvedValue(undefined);
+
+    const initialPatch = { pageWidth: 'WIDE' as const };
+    const latestPatch = {
+      icon: { type: 'emoji' as const, value: '🔥' },
+      pageWidth: 'FULL' as const,
+    };
+
+    writePendingMetaPatch('public', 'guest-reread', { title: 'Guest rename' });
+    mergePendingIconCoverPatch('guest-reread', initialPatch);
+    writePendingSyncEdits('guest-reread', 2);
+
+    const { result } = renderHook(() => useYjsPersistence('guest-reread', ydoc, meta), {
+      wrapper,
+    });
+
+    await waitFor(() => {
+      expect(updatePublicMetadataSpy).toHaveBeenCalledWith('guest-reread', {
+        title: 'Guest rename',
+      });
+    });
+
+    // The guest edits the page while the title replay is in flight; the icon replay
+    // must read the merged patch at submission time instead of the old snapshot.
+    act(() => {
+      mergePendingIconCoverPatch('guest-reread', latestPatch);
+    });
+
+    expect(updatePublicIconCoverSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseTitle();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(updatePublicIconCoverSpy).toHaveBeenCalledWith('guest-reread', latestPatch);
+    });
+    expect(updatePublicIconCoverSpy).not.toHaveBeenCalledWith('guest-reread', initialPatch);
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch('guest-reread')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
+  it('waits for an in-flight direct width write before replaying a queued patch', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Original',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: true,
+      accessToken: 'token-1',
+      user: { id: 'user-1' },
+    });
+    updateCloudIconCoverSpy.mockResolvedValue(undefined);
+
+    let releaseDirect!: () => void;
+    const directWrite = runDirectPageWidthWrite(
+      'queue-wait',
+      () =>
+        new Promise<void>((resolve) => {
+          releaseDirect = resolve;
+        })
+    );
+    mergePendingIconCoverPatch('queue-wait', { pageWidth: 'WIDE' });
+    writePendingSyncEdits('queue-wait', 1);
+
+    const { result } = renderHook(
+      () => useYjsPersistence('queue-wait', ydoc, meta, false, true, 'OWNER', true),
+      { wrapper }
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(updateCloudIconCoverSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseDirect();
+      await directWrite;
+    });
+
+    await waitFor(() => {
+      expect(updateCloudIconCoverSpy).toHaveBeenCalledWith(
+        'queue-wait',
+        { pageWidth: 'WIDE' },
+        'token-1'
+      );
+    });
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch('queue-wait')).toBeNull();
+      expect(result.current.pendingEdits).toBe(0);
+    });
+  });
+
+  it('queues a direct width write behind an in-flight replay patch', async () => {
+    const ydoc = new Y.Doc();
+    const meta: DocumentMeta = {
+      title: 'Original',
+      createdAt: '2024-01-01T00:00:00.000Z',
+      updatedAt: '2024-01-01T00:00:00.000Z',
+    };
+
+    (useAuth as jest.Mock).mockReturnValue({
+      isAuthenticated: true,
+      accessToken: 'token-1',
+      user: { id: 'user-1' },
+    });
+
+    let releaseReplay!: () => void;
+    updateCloudIconCoverSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseReplay = resolve;
+        })
+    );
+    mergePendingIconCoverPatch('replay-holds', { pageWidth: 'WIDE' });
+    writePendingSyncEdits('replay-holds', 1);
+
+    const { result } = renderHook(
+      () => useYjsPersistence('replay-holds', ydoc, meta, false, true, 'OWNER', true),
+      { wrapper }
+    );
+
+    await waitFor(() => {
+      expect(updateCloudIconCoverSpy).toHaveBeenCalledWith(
+        'replay-holds',
+        { pageWidth: 'WIDE' },
+        'token-1'
+      );
+    });
+
+    const directWrite = jest.fn(() => Promise.resolve());
+    const directPromise = runDirectPageWidthWrite('replay-holds', directWrite);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(directWrite).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseReplay();
+      await directPromise;
+    });
+    expect(directWrite).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(readPendingIconCoverPatch('replay-holds')).toBeNull();
       expect(result.current.pendingEdits).toBe(0);
     });
   });

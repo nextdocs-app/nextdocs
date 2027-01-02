@@ -48,6 +48,7 @@ export function useDocumentYjsMetaSync({
   accessResolved,
   dispatch,
   refs,
+  onRemotePageWidthApplied,
 }: {
   ydoc: Y.Doc | null;
   resolvedDocumentId: string;
@@ -56,6 +57,8 @@ export function useDocumentYjsMetaSync({
   accessResolved: boolean;
   dispatch: AppDispatch;
   refs: DocumentYjsMetaSyncRefs;
+  /** Notifies the page-width writer when a collaborator's width is applied. */
+  onRemotePageWidthApplied?: (pageWidth: DocumentPageWidth) => void;
 }): void {
   const {
     accessLevelRef,
@@ -261,6 +264,10 @@ export function useDocumentYjsMetaSync({
         ...(nextPageWidth !== null ? { pageWidth: nextPageWidth } : {}),
         updatedAt,
       };
+      // Commit before dispatch so back-to-back transactions in the same tick
+      // compare against the metadata this observer already applied instead of
+      // the stale render snapshot.
+      metaRef.current = nextMeta;
       dispatch(
         updateMetaAction({
           ...(nextTitle !== null ? { title: nextTitle } : {}),
@@ -271,6 +278,9 @@ export function useDocumentYjsMetaSync({
         })
       );
       dispatchDocumentMetaUpdated(resolvedDocumentIdRef.current, nextMeta);
+      if (nextPageWidth !== null) {
+        onRemotePageWidthApplied?.(nextPageWidth);
+      }
     };
 
     return metaMap.observe(observer);
@@ -284,5 +294,6 @@ export function useDocumentYjsMetaSync({
     lastLocalCoverRef,
     lastLocalPageWidthRef,
     resolvedDocumentIdRef,
+    onRemotePageWidthApplied,
   ]);
 }
