@@ -28,7 +28,7 @@ export function IconColorMenu({
         aria-label={`Icon color: ${ICON_COLORS.find((c) => c.id === selectedColor)?.label ?? 'Default'}`}
         aria-expanded={isOpen}
         onClick={onToggle}
-        className="flex h-[34px] w-[34px] items-center justify-center rounded-md border border-border/70 hover:bg-[var(--nd-toolbar-hover-bg)] transition-colors cursor-pointer"
+        className="flex h-[34px] w-[34px] items-center justify-center rounded-md border border-border/70 hover:bg-[var(--nd-toolbar-hover-bg)] transition-colors focus-visible:nd-focus-outline cursor-pointer"
       >
         <span
           className="h-3.5 w-3.5 rounded-full border border-black/15 dark:border-white/20 transition-colors"
@@ -75,8 +75,8 @@ export function IconColorMenu({
                 // a flush ring, so the two states are never confused.
                 className={`h-6 w-6 rounded-full border border-black/15 dark:border-white/20 outline-offset-2 transition-shadow cursor-pointer ${
                   isSelected
-                    ? '[outline:2px_solid_var(--nd-brand)]'
-                    : 'hover:ring-2 hover:ring-foreground/25'
+                    ? '[outline:2px_solid_var(--nd-brand)] focus-visible:ring-[1.5px] focus-visible:ring-foreground focus-visible:ring-offset-4 focus-visible:ring-offset-card'
+                    : 'hover:ring-2 hover:ring-foreground/25 [--nd-focus-outline-color:var(--foreground)] [--nd-focus-outline-offset:2px] focus-visible:nd-focus-outline'
                 }`}
               />
             );

@@ -52,7 +52,7 @@ export const Badge = forwardRef<HTMLElement, BadgeProps>(function Badge(
         onClick={onClick}
         disabled={disabled}
         title={title}
-        className={`${baseClassName} transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+        className={`${baseClassName} transition-colors cursor-pointer focus-visible:nd-focus-outline disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
         {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)}
       >
         {children}

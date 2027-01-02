@@ -16,9 +16,9 @@ export interface PeopleGroup {
 export interface PeopleGrouping {
   /** The viewer, pinned above the list. Falls back to the owner for readers. */
   pinned: Collaborator | null;
-  /** Direct people and single-person sources, rendered as ordinary rows. */
+  /** Direct people, rendered as ordinary rows. */
   flat: Collaborator[];
-  /** Sources with two or more people, plus Blocked. */
+  /** Every inherited source (even one person), plus Blocked. */
   groups: PeopleGroup[];
 }
 
@@ -33,11 +33,10 @@ export function isSpaceSource(collab: Collaborator, spaceId?: string | null): bo
 }
 
 /**
- * Notion's shape: pin the viewer, then show people as one flat list. A source
- * earns a collapsible row only when more than one other person comes from it;
- * a one-person source is just a row with a `From “…”` note. Direct grants are
- * never a group — the row's `Overrides` / `Added just now` note says what is
- * special about it.
+ * Notion's shape: pin the viewer, then show direct people as a flat list and
+ * put every inherited source in its own collapsible `From “…”` group, even
+ * when only one person comes from it. Direct grants are never a group — the
+ * row's `Overrides` / `Added just now` badge says what is special about it.
  */
 export function getPeopleGroups(
   collaborators: Collaborator[],
@@ -101,20 +100,12 @@ export function getPeopleGroups(
     }
   }
 
-  const groupedUserIds = new Set<string>();
-  for (const bucket of buckets.values()) {
-    if (bucket.people.length >= 2) {
-      for (const person of bucket.people) groupedUserIds.add(person.userId);
-    }
-  }
-  const flat = collaborators.filter((collab) => {
-    if (collab === pinned || collab.accessLevel === 'NO_ACCESS') return false;
-    return !collab.inherited || !groupedUserIds.has(collab.userId);
-  });
+  const flat = collaborators.filter(
+    (collab) => collab !== pinned && collab.accessLevel !== 'NO_ACCESS' && !collab.inherited
+  );
 
   const groups: PeopleGroup[] = [];
   for (const bucket of buckets.values()) {
-    if (bucket.people.length < 2) continue;
     groups.push({
       key: bucket.key,
       kind: bucket.kind,
@@ -141,16 +132,13 @@ export function getPeopleGroups(
 }
 
 /**
- * One metadata line, only when the row has something to explain. A flat row
- * from a single-person source says where it came from; a grouped row does not
- * (its header already says it). Direct rows say what changed.
+ * One metadata badge, only when a direct row has something to explain.
+ * Inherited rows live under a `From “…”` header and need no provenance note;
+ * direct rows say what changed (`Overrides “…”`, `Added just now`).
  */
 export function getPersonDetail(
   collab: Collaborator,
-  options: {
-    recentlyAddedUserIds?: ReadonlySet<string>;
-    showSource?: boolean;
-  } = {}
+  options: { recentlyAddedUserIds?: ReadonlySet<string> } = {}
 ): string | null {
   const { recentlyAddedUserIds = new Set<string>() } = options;
 
@@ -161,9 +149,7 @@ export function getPersonDetail(
     return `Blocks “${source}”`;
   }
 
-  if (collab.inherited) {
-    return options.showSource && source ? `From “${source}”` : null;
-  }
+  if (collab.inherited) return null;
 
   if (source) return `Overrides “${source}”`;
   if (recentlyAddedUserIds.has(collab.userId)) return 'Added just now';

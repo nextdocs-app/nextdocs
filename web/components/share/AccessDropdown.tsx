@@ -18,6 +18,10 @@ export function AccessDropdown<T extends string>({
   ariaLabel,
   muted = false,
   readOnly = false,
+  size = 'sm',
+  inRow = false,
+  buttonRef,
+  dismissBoundaryRef,
 }: {
   value: T;
   options: DropdownOption<T>[];
@@ -28,12 +32,24 @@ export function AccessDropdown<T extends string>({
   muted?: boolean;
   /** Render the selected value as text; the viewer can read but not change it. */
   readOnly?: boolean;
+  /** `sm` matches workspace settings tables (13px); `md` matches the share popover (14px). */
+  size?: 'sm' | 'md';
+  /** Embedded in a row that already has its own hover surface. */
+  inRow?: boolean;
+  /** Lets an enclosing row trigger this dropdown's button. */
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Clicking this element toggles the dropdown instead of dismissing it on mousedown. */
+  dismissBoundaryRef?: React.RefObject<HTMLElement | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState({ top: 0, left: 0, right: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const selected = options.find((o) => o.value === value);
+  const setTriggerNode = (node: HTMLButtonElement | null) => {
+    triggerRef.current = node;
+    if (buttonRef) buttonRef.current = node;
+  };
 
   const handleOpen = () => {
     if (disabled) return;
@@ -54,10 +70,13 @@ export function AccessDropdown<T extends string>({
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: MouseEvent) => {
-      if (
-        !triggerRef.current?.contains(e.target as Node) &&
-        !menuRef.current?.contains(e.target as Node)
-      ) {
+      // A click on the row surface is handled by the row's own toggle handler;
+      // dismissing on mousedown would make that toggle only ever open.
+      const target = e.target as Node;
+      const inAnotherDropdown =
+        target instanceof Element && Boolean(target.closest('[data-nd-access-dropdown]'));
+      if (dismissBoundaryRef?.current?.contains(target) && !inAnotherDropdown) return;
+      if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     };
@@ -81,7 +100,7 @@ export function AccessDropdown<T extends string>({
       document.removeEventListener('mousedown', onPointer);
       document.removeEventListener('keydown', onKey, true);
     };
-  }, [open]);
+  }, [open, dismissBoundaryRef]);
 
   // Keep the open menu on-screen vertically: flip above the trigger when it
   // would run past the viewport bottom (easy to hit on mobile), else clamp.
@@ -104,31 +123,50 @@ export function AccessDropdown<T extends string>({
   }, [open]);
 
   const isDestructive = value === 'NO_ACCESS';
+  const isMedium = size === 'md';
+  const paddingClassName = inRow
+    ? 'pl-1.5 pr-1.5 py-0.5'
+    : isMedium
+      ? 'pl-1.5 pr-1.5 py-1'
+      : 'px-2 py-1';
+  const toneClassName = isDestructive
+    ? 'text-destructive dark:text-red-400'
+    : muted
+      ? isMedium
+        ? 'text-muted-foreground'
+        : 'text-muted-foreground/80'
+      : isMedium
+        ? 'text-sidebar-foreground'
+        : 'text-foreground';
+  const menuTextClassName = isMedium ? 'text-sidebar-foreground' : 'text-card-foreground';
 
   if (readOnly) {
     return (
       <span
+        data-nd-access-dropdown=""
+        onClick={inRow ? (e) => e.stopPropagation() : undefined}
         className={`
-          inline-flex items-center rounded-md px-2 py-1
-          text-[13px] font-medium select-none
-          ${
-            isDestructive
-              ? 'text-destructive dark:text-red-400'
-              : muted
-                ? 'text-muted-foreground/80'
-                : 'text-foreground'
-          }
+          inline-flex items-center rounded-md ${paddingClassName}
+          ${inRow ? 'max-w-full' : ''}
+          ${isMedium ? 'text-[14px] leading-5' : 'text-[13px]'} font-medium select-none
+          ${toneClassName}
         `}
       >
-        {selected?.label ?? ACCESS_LABELS[value] ?? value}
+        <span className={inRow ? 'truncate whitespace-nowrap' : undefined}>
+          {selected?.label ?? ACCESS_LABELS[value] ?? value}
+        </span>
       </span>
     );
   }
 
   return (
-    <div className="relative inline-block">
+    <div
+      data-nd-access-dropdown=""
+      className={`relative inline-block ${isMedium ? 'leading-5' : ''} ${inRow ? 'max-w-full' : ''}`}
+      onClick={inRow ? (e) => e.stopPropagation() : undefined}
+    >
       <button
-        ref={triggerRef}
+        ref={setTriggerNode}
         type="button"
         disabled={disabled}
         onClick={handleOpen}
@@ -136,28 +174,25 @@ export function AccessDropdown<T extends string>({
         aria-haspopup="listbox"
         aria-expanded={open}
         className={`
-          inline-flex items-center gap-1.5 rounded-md px-2 py-1
-          text-[13px] font-medium
-          ${
-            isDestructive
-              ? 'text-destructive dark:text-red-400'
-              : muted
-                ? 'text-muted-foreground/80'
-                : 'text-foreground'
-          }
-          hover:bg-sidebar-accent
+          inline-flex items-center ${isMedium ? 'gap-1' : 'gap-1.5'} rounded-md ${paddingClassName}
+          ${inRow ? 'max-w-full [--nd-focus-outline-offset:-1px]' : ''}
+          ${isMedium ? 'text-[14px] leading-5' : 'text-[13px]'} font-medium
+          ${toneClassName}
+          ${inRow ? '' : 'hover:bg-sidebar-accent'}
           disabled:opacity-50 disabled:cursor-not-allowed
           transition-colors cursor-pointer select-none
-          outline-none focus-visible:ring-1 focus-visible:ring-ring
+          focus-visible:nd-focus-outline
         `}
       >
-        <span>{selected?.label ?? ACCESS_LABELS[value] ?? value}</span>
+        <span className={inRow ? 'truncate whitespace-nowrap' : undefined}>
+          {selected?.label ?? ACCESS_LABELS[value] ?? value}
+        </span>
         <ChevronDown
           size={13}
           className={`h-3.5 w-3.5 flex-shrink-0 ${
             isDestructive
               ? 'text-destructive dark:text-red-400'
-              : muted
+              : muted && !isMedium
                 ? 'text-muted-foreground/80'
                 : 'text-muted-foreground'
           } transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
@@ -183,14 +218,14 @@ export function AccessDropdown<T extends string>({
                   maxWidth: `calc(100vw - ${coords.left}px - ${MENU_MARGIN}px)`,
                 }
           }
-          className="
+          className={`
             z-[9999] min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-1rem)]
-            rounded-xl border border-border dark:border-white/10 bg-card text-card-foreground
+            rounded-xl border border-border dark:border-white/10 bg-card ${menuTextClassName}
             shadow-[0_8px_24px_-4px_rgba(0,0,0,0.12),0_2px_6px_-2px_rgba(0,0,0,0.08)]
             dark:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.55)]
             py-1.5 overflow-x-hidden overflow-y-auto
             animate-in fade-in slide-in-from-top-1 duration-100
-          "
+          `}
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;
@@ -205,7 +240,7 @@ export function AccessDropdown<T extends string>({
                 <button
                   type="button"
                   role="option"
-                  aria-label={opt.label}
+                  aria-label={opt.suffix ? `${opt.label} (${opt.suffix})` : opt.label}
                   aria-selected={isSelected}
                   onClick={() => {
                     onChange(opt.value);
@@ -213,23 +248,38 @@ export function AccessDropdown<T extends string>({
                   }}
                   className={`
                     w-full flex items-center justify-between px-3 py-2 text-left
-                    text-[13px] cursor-pointer transition-colors
+                    ${isMedium ? 'text-[14px]' : 'text-[13px]'} cursor-pointer transition-colors
+                    focus-visible:nd-focus-outline
                     ${
                       opt.isDestructive
                         ? 'text-destructive dark:text-red-400 hover:bg-destructive/10 dark:hover:bg-red-500/10'
-                        : 'text-card-foreground hover:bg-sidebar-accent'
+                        : `${menuTextClassName} hover:bg-sidebar-accent`
                     }
                     ${isSelected ? 'font-medium bg-sidebar-accent/50' : 'font-normal'}
                   `}
                 >
                   <div className="flex flex-col min-w-0 pr-2">
-                    <span className="truncate">{opt.label}</span>
+                    <span className="flex items-center gap-1 min-w-0">
+                      <span className="truncate">{opt.label}</span>
+                      {opt.suffix && (
+                        <span className="flex-shrink-0 text-muted-foreground font-normal">
+                          ({opt.suffix})
+                        </span>
+                      )}
+                    </span>
                     {opt.description && (
-                      <span className="text-[11px] text-muted-foreground">{opt.description}</span>
+                      <span
+                        className={`${isMedium ? 'text-[13px]' : 'text-[11px]'} text-muted-foreground`}
+                      >
+                        {opt.description}
+                      </span>
                     )}
                   </div>
                   {isSelected && (
-                    <Check size={14} className="h-3.5 w-3.5 text-foreground flex-shrink-0 ml-2" />
+                    <Check
+                      size={14}
+                      className={`h-3.5 w-3.5 ${isMedium ? 'text-sidebar-foreground' : 'text-foreground'} flex-shrink-0 ml-2`}
+                    />
                   )}
                 </button>
               </div>

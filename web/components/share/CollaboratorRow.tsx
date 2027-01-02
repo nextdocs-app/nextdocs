@@ -9,6 +9,7 @@ import {
   LEAVE_LABEL,
   normalizeTitle,
   INVITE_ACCESS_OPTIONS,
+  withInheritedSuffix,
   type CollaboratorDropdownValue,
   type DropdownOption,
 } from './shareOptions';
@@ -23,8 +24,12 @@ import {
  *   that one write under another name.
  * - `LEAVE` is the self path (`DELETE /collaborators/me`): a self No access row is
  *   refused, and it would be a breakpoint only an admin could undo.
+ *
  * - `INHERIT` undoes an override by deleting the direct row, which is the same DELETE
  *   as a remove but a different promise, so it is labelled for its outcome.
+ *
+ * The option matching the inherited level also carries a muted `(inherited)` suffix,
+ * while picking it still writes an explicit override row unless `INHERIT` is chosen.
  *
  * A row with no options is not editable at all: the caller does not administer
  * sharing and this is not their own removable membership. A single option means
@@ -49,7 +54,15 @@ export function getCollaboratorRowOptions(
   const options: DropdownOption<CollaboratorDropdownValue>[] = [];
 
   if (canManageSharing) {
-    options.push(...INVITE_ACCESS_OPTIONS);
+    const inheritedLevel = collab.inherited
+      ? collab.accessLevel
+      : (collab.inheritedAccessLevel ?? null);
+    options.push(
+      ...withInheritedSuffix(
+        INVITE_ACCESS_OPTIONS,
+        inheritedLevel && inheritedLevel !== 'NO_ACCESS' ? inheritedLevel : null
+      )
+    );
   } else if (isSelf) {
     // A non-admin may not write a level, so their own row shows the configured grant
     // as a read-only entry. The viewer-level summary explains what actually resolves.
@@ -144,21 +157,21 @@ export function CollaboratorRow({
   const linkActionPhrase = effectiveLinkAction === 'comment' ? 'comment on' : effectiveLinkAction;
 
   return (
-    <li className="flex flex-col py-1 px-1.5 rounded-lg hover:bg-sidebar-accent/40 transition-colors group/collab">
+    <li className="flex flex-col rounded-lg px-2 py-1 transition-colors hover:bg-sidebar-accent/40 group/collab">
       <div className="flex items-center gap-2.5">
         <UserAvatar
-          size="sm"
+          size="md"
           seed={collab.userId}
           name={collab.displayName || collab.email}
           src={collab.avatarUrl}
         />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[13px] font-medium text-card-foreground truncate leading-snug min-w-0 shrink">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 shrink truncate text-[14px] font-medium leading-5 text-sidebar-foreground">
               {collab.displayName || collab.email}
             </span>
             {isSelf && (
-              <span className="text-[11.5px] font-normal text-muted-foreground whitespace-nowrap flex-shrink-0">
+              <span className="flex-shrink-0 whitespace-nowrap text-[13px] font-normal leading-4 text-muted-foreground">
                 (you)
               </span>
             )}
@@ -172,32 +185,35 @@ export function CollaboratorRow({
               </Badge>
             )}
           </div>
-          <p className="text-[11.5px] text-muted-foreground/70 truncate leading-snug mt-0.5">
-            {collab.email}
-          </p>
+          <p className="truncate text-[13px] leading-4 text-muted-foreground">{collab.email}</p>
         </div>
 
-        {options.length > 1 ? (
-          <div className="flex items-center gap-1 flex-shrink-0">
+        <div className="flex flex-shrink-0 items-center">
+          {options.length > 1 ? (
             <AccessDropdown
               value={selectedLevel}
               options={options}
               onChange={onAccessSelect}
               align="right"
+              size="md"
               muted
             />
-          </div>
-        ) : (
-          <div className="flex items-center gap-1 flex-shrink-0">
-            <span className="inline-flex items-center gap-1.5 px-2 py-1 text-[13px] text-muted-foreground/80 font-medium select-none">
-              <span>{ACCESS_LABELS[displayLevel] ?? displayLevel}</span>
+          ) : (
+            <span
+              className={`inline-flex items-center rounded-md px-2 py-1 text-[14px] font-medium leading-5 select-none ${
+                displayLevel === 'NO_ACCESS'
+                  ? 'text-destructive dark:text-red-400'
+                  : 'text-muted-foreground'
+              }`}
+            >
+              {ACCESS_LABELS[displayLevel] ?? displayLevel}
             </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {displayLevel === 'NO_ACCESS' && hasEffectivePublicLink && (
-        <p className="mt-1 pl-9 text-[11px] text-amber-600 dark:text-amber-400/90 leading-tight">
+        <p className="mt-1 pl-10 text-[13px] leading-snug text-amber-600 dark:text-amber-400/90">
           {collab.displayName || collab.email} is blocked while signed in; anyone with the public
           link can still {linkActionPhrase} this document.
         </p>

@@ -9,10 +9,12 @@ import com.nextdocs.api.document.dto.request.CollaboratorUpsertRequest;
 import com.nextdocs.api.document.dto.response.CollaboratorResponse;
 import com.nextdocs.api.document.dto.response.DocumentAccessResponse;
 import com.nextdocs.api.document.dto.response.DocumentSpaceResponse;
+import com.nextdocs.api.document.dto.response.SharingSourceKind;
 import com.nextdocs.api.document.entity.AccessGrant;
 import com.nextdocs.api.document.entity.AccessGrantEffect;
 import com.nextdocs.api.document.entity.Document;
 import com.nextdocs.api.document.entity.DocumentAccessLevel;
+import com.nextdocs.api.document.entity.DocumentWorkspaceAccessMode;
 import com.nextdocs.api.document.repository.AccessGrantRepository;
 import com.nextdocs.api.document.repository.DocumentRepository;
 import com.nextdocs.api.document.repository.UserSharedOrderRepository;
@@ -26,11 +28,13 @@ import com.nextdocs.api.space.service.SpaceAccessService;
 import com.nextdocs.api.space.service.SpaceAccessService.SpaceContext;
 import com.nextdocs.api.user.entity.User;
 import com.nextdocs.api.user.repository.UserRepository;
+import com.nextdocs.api.workspace.repository.WorkspaceMemberRepository;
 import com.nextdocs.api.workspace.repository.WorkspaceRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -67,6 +71,7 @@ public class DocumentSharingService {
     private final AccessAuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
     private final WorkspaceRepository workspaceRepository;
+    private final WorkspaceMemberRepository workspaceMemberRepository;
 
     @Autowired
     @Lazy
@@ -110,7 +115,7 @@ public class DocumentSharingService {
             // NO_ACCESS breakpoint blocks farther positive rows.
             for (AccessGrant grant : ancestorContext.grantsByDocument().getOrDefault(ancestor.getId(), List.of())) {
                 UUID uid = grant.getUser().getId();
-                DocumentAccessLevel level = levelOf(grant);
+                DocumentAccessLevel level = SharingDocuments.levelOf(grant);
                 if (directUserIds.contains(uid)) {
                     if (handledDirectUserIds.add(uid) && level != DocumentAccessLevel.NO_ACCESS && visible) {
                         directAncestorGrants.put(uid, new AncestorGrantInfo(ancestor.getId(), ancestorTitle, level));
@@ -160,12 +165,33 @@ public class DocumentSharingService {
                 }
             }
 
-            if (space.getAccessMode() == SpaceAccessMode.PUBLIC) {
+            if (space.getAccessMode() == SpaceAccessMode.PUBLIC && !doc.isWorkspaceInheritBlocked()) {
+                Optional<SharingDocuments.WorkspaceGrant> nearest =
+                        SharingDocuments.findNearestWorkspaceGrant(documentRepository, doc);
+                Optional<DocumentAccessLevel> effectiveAudience =
+                        doc.getWorkspaceAccessMode() == DocumentWorkspaceAccessMode.WORKSPACE_MEMBERS
+                                ? Optional.of(doc.getWorkspaceAccessLevel())
+                                : nearest.map(SharingDocuments.WorkspaceGrant::level);
+                UUID sourceId = null;
+                String sourceTitle = null;
+                if (nearest.isPresent()) {
+                    SharingDocuments.WorkspaceGrant source = nearest.get();
+                    sourceId = source.id();
+                    sourceTitle = source.title();
+                    if (source.kind() == SharingSourceKind.PAGE) {
+                        if (ancestorAccessById.get(source.id()) == null) {
+                            sourceId = null;
+                            sourceTitle = null;
+                        }
+                    } else if (source.space() == null || !canViewSpaceRoster(requesterId, source.space())) {
+                        sourceId = null;
+                        sourceTitle = null;
+                    }
+                }
                 for (UUID uid : directUserIds) {
-                    if (handledDirectUserIds.add(uid)) {
+                    if (handledDirectUserIds.add(uid) && effectiveAudience.isPresent()) {
                         directAncestorGrants.put(
-                                uid,
-                                new AncestorGrantInfo(space.getId(), spaceTitle, space.getEveryoneAccessLevel(), true));
+                                uid, new AncestorGrantInfo(sourceId, sourceTitle, effectiveAudience.get(), true));
                     }
                 }
             }
@@ -173,7 +199,7 @@ public class DocumentSharingService {
 
         for (AccessGrant grant : directGrants) {
             UUID uid = grant.getUser().getId();
-            DocumentAccessLevel directLevel = levelOf(grant);
+            DocumentAccessLevel directLevel = SharingDocuments.levelOf(grant);
             AncestorGrantInfo grantInfo = directAncestorGrants.get(uid);
             // Everyone-access is not a per-person grant, so a direct row never overrides
             // it (nothing was granted to that person to begin with). Only a block names
@@ -245,11 +271,17 @@ public class DocumentSharingService {
         }
 
         User targetUser = userRepository
-                .findByEmail(request.email().strip().toLowerCase())
+                .findByEmail(request.email().strip().toLowerCase(Locale.ROOT))
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "User not found for the provided email."));
 
         if (targetUser.getId().equals(actorId)) {
             throw new ApiException(ErrorCode.CONFLICT, "Cannot modify own collaborator access.");
+        }
+
+        if (doc.getWorkspace() == null
+                || !workspaceMemberRepository.existsByWorkspaceIdAndUserId(
+                        doc.getWorkspace().getId(), targetUser.getId())) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "That person is not a member of this workspace.");
         }
 
         Space space = permissionService.resolveSpace(doc);
@@ -289,7 +321,7 @@ public class DocumentSharingService {
                 saved.getUser().getEmail(),
                 saved.getUser().getDisplayName(),
                 saved.getUser().getAvatarUrl(),
-                levelOf(saved),
+                SharingDocuments.levelOf(saved),
                 saved.getCreatedAt());
     }
 
@@ -589,12 +621,6 @@ public class DocumentSharingService {
         return new SharingContext(
                 !archived && (pageOwner || context.canAdminister() || permissionService.ownsAncestor(userId, doc)),
                 summary);
-    }
-
-    private static DocumentAccessLevel levelOf(AccessGrant grant) {
-        return grant.getEffect() == AccessGrantEffect.DENY || grant.getAccessLevel() == null
-                ? DocumentAccessLevel.NO_ACCESS
-                : grant.getAccessLevel();
     }
 
     private static DocumentAccessLevel normalizeCollaboratorAccess(DocumentAccessLevel accessLevel) {

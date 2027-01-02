@@ -95,8 +95,8 @@ public class DocumentSharingController {
 
     @Operation(
             summary = "Add or update a collaborator",
-            description = "Creates or updates collaborator access for the specified document by email "
-                    + "and returns the recalculated collaborator list, so a client never has to "
+            description = "Creates or updates collaborator access for an existing workspace member on the specified "
+                    + "document by email and returns the recalculated collaborator list, so a client never has to "
                     + "follow the write with a read to see inherited rows appear or disappear.",
             responses = {
                 @io.swagger.v3.oas.annotations.responses.ApiResponse(

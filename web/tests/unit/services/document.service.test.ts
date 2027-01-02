@@ -1320,6 +1320,39 @@ describe('document.service', () => {
   });
 
   describe('getSharingSettings', () => {
+    it('sanitizes inherited link and workspace levels and keeps the inherited expiry', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            inheritedLinkAccessLevel: 'EDIT',
+            inheritedLinkExpiresAt: '2026-06-01T00:00:00Z',
+            workspaceInheritedAccessLevel: 'COMMENT',
+          },
+        }),
+      });
+      const settings = await documentService.getSharingSettings('doc-1', 'tok');
+      expect(settings.inheritedLinkAccessLevel).toBe('EDIT');
+      expect(settings.inheritedLinkExpiresAt).toBe('2026-06-01T00:00:00Z');
+      expect(settings.workspaceInheritedAccessLevel).toBe('COMMENT');
+
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            inheritedLinkAccessLevel: 'SUPERADMIN',
+            workspaceInheritedAccessLevel: 'NOPE',
+          },
+        }),
+      });
+      const updated = await documentService.updateSharingSettings('doc-1', {}, 'tok');
+      expect(updated.inheritedLinkAccessLevel).toBeNull();
+      expect(updated.inheritedLinkExpiresAt).toBeNull();
+      expect(updated.workspaceInheritedAccessLevel).toBeNull();
+    });
+
     it.each(['PAGE', 'SPACE', 'INVALID', null])(
       'sanitizes source kind %s on reads and writes',
       async (kind) => {

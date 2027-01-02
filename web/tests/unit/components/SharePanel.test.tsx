@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { SharePanel } from '../../../components/SharePanel';
 import { documentService, DocumentServiceApiError } from '../../../services/document.service';
+import { workspaceApiService } from '../../../services/workspace.service';
 import { useAuth } from '../../../hooks/useAuth.hook';
 import { OPEN_SPACE_SETTINGS_EVENT } from '../../../lib/space-settings-event.util';
 import { DOCUMENT_ACCESS_CHANGED_EVENT } from '../../../lib/document-access-event.util';
@@ -38,6 +39,43 @@ jest.mock('../../../services/document.service', () => ({
     .DocumentServiceApiError,
 }));
 
+jest.mock('../../../services/workspace.service', () => ({
+  workspaceApiService: {
+    listMembers: jest.fn(),
+  },
+}));
+
+const defaultWorkspaceMembers = [
+  {
+    userId: 'user-1',
+    email: 'owner@example.com',
+    displayName: 'Doc Owner',
+    role: 'OWNER' as const,
+    joinedAt: '2026-01-01T00:00:00Z',
+  },
+  {
+    userId: 'user-2',
+    email: 'bob@example.com',
+    displayName: 'Bob Smith',
+    role: 'MEMBER' as const,
+    joinedAt: '2026-01-01T00:00:00Z',
+  },
+  {
+    userId: 'user-3',
+    email: 'charlie@example.com',
+    displayName: 'Charlie New',
+    role: 'MEMBER' as const,
+    joinedAt: '2026-01-01T00:00:00Z',
+  },
+  {
+    userId: 'user-new',
+    email: 'new@example.com',
+    displayName: 'New Member',
+    role: 'MEMBER' as const,
+    joinedAt: '2026-01-01T00:00:00Z',
+  },
+];
+
 describe('SharePanel', () => {
   const mockOnClose = jest.fn();
   let anchorButton: HTMLButtonElement;
@@ -49,6 +87,7 @@ describe('SharePanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (documentService.hasHiddenSharingSources as jest.Mock).mockResolvedValue(false);
+    (workspaceApiService.listMembers as jest.Mock).mockResolvedValue(defaultWorkspaceMembers);
     anchorButton = document.createElement('button');
     document.body.appendChild(anchorButton);
     anchorRef = { current: anchorButton };
@@ -214,7 +253,7 @@ describe('SharePanel', () => {
       expect(documentService.listCollaborators).toHaveBeenCalledWith('doc-1', 'test-token');
 
       expect(screen.getByText('Only owners can manage sharing.')).toBeInTheDocument();
-      expect(screen.queryByPlaceholderText('Add people by email')).not.toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('Add people from workspace')).not.toBeInTheDocument();
       expect(await screen.findByText('General Access')).toBeInTheDocument();
       expect(screen.getByText('Anyone in this workspace')).toBeInTheDocument();
       // The audience is visible but not editable for a reader.
@@ -276,7 +315,7 @@ describe('SharePanel', () => {
       );
 
       expect(await screen.findByText('Doc Owner')).toBeInTheDocument();
-      // The old inherited "Space members" section is gone; the only space action is the footer.
+      // The old inherited "Space members" section is gone.
       // The row keeps showing the configured OWNER grant; combining independent sources
       // belongs to the viewer-level summary, never to another person's row.
       expect(screen.getByText('Owner')).toBeInTheDocument();
@@ -501,8 +540,11 @@ describe('SharePanel', () => {
         />
       );
 
-      await user.type(await screen.findByPlaceholderText('Add people by email'), 'new@example.com');
-      await user.click(screen.getByRole('button', { name: 'Can edit' }));
+      await user.type(
+        await screen.findByPlaceholderText('Add people from workspace'),
+        'new@example.com'
+      );
+      await user.click(screen.getByRole('button', { name: 'Access level for new collaborators' }));
 
       expect(screen.getByRole('listbox')).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'Owner' })).toBeInTheDocument();
@@ -538,54 +580,11 @@ describe('SharePanel', () => {
         />
       );
 
-      const groupButton = await screen.findByRole('button', { name: /From “Engineering”/ });
+      const groupButton = await screen.findByRole('button', { name: 'From “Engineering”' });
       await user.click(groupButton);
       await user.click(await screen.findByRole('button', { name: /Can edit/i }));
 
       expect(screen.getByRole('option', { name: 'Owner' })).toBeInTheDocument();
-    });
-
-    it('opens space members settings from the footer', async () => {
-      const user = userEvent.setup();
-      const listener = jest.fn();
-      window.addEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
-
-      try {
-        const inheritedMember = {
-          userId: 'user-2',
-          email: 'member@example.com',
-          displayName: 'Space Collab',
-          accessLevel: 'EDIT' as const,
-          inherited: true,
-          inheritedFromTitle: 'Engineering',
-          inheritedFromId: 'space-1',
-        };
-        (documentService.listCollaborators as jest.Mock).mockResolvedValue([inheritedMember]);
-
-        render(
-          <SharePanel
-            documentId="doc-1"
-            isOpen={true}
-            onClose={mockOnClose}
-            anchorRef={anchorRef}
-            canManageSharing={true}
-            documentSpace={{ ...space, canAdminister: true, myAccessLevel: 'OWNER' }}
-          />
-        );
-
-        await user.click(
-          await screen.findByRole('button', { name: 'Space members in Engineering' })
-        );
-
-        expect(mockOnClose).toHaveBeenCalled();
-        expect(listener).toHaveBeenCalledTimes(1);
-        expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
-          spaceId: 'space-1',
-          tab: 'members',
-        });
-      } finally {
-        window.removeEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
-      }
     });
 
     it('opens space members settings when clicking an override of the space', async () => {
@@ -638,6 +637,119 @@ describe('SharePanel', () => {
   describe('General Access rows', () => {
     beforeEach(() => {
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+    });
+
+    it('opens the mode dropdown when clicking the row outside the level column and source link', async () => {
+      const user = userEvent.setup();
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'RESTRICTED',
+        linkAccessLevel: 'VIEW',
+        workspaceAccessMode: 'WORKSPACE_MEMBERS',
+        workspaceAccessLevel: 'VIEW',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const modeButton = await screen.findByRole('button', {
+        name: 'Workspace general access',
+      });
+      expect(modeButton).toHaveAttribute('aria-expanded', 'false');
+
+      // The descriptive footer line is part of the row but not a link or the level column.
+      await user.click(screen.getByText('Everyone in this workspace can view'));
+      expect(modeButton).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('option', { name: 'Restricted' })).toBeInTheDocument();
+
+      // Selecting an option closes the menu without the row click re-opening it.
+      await user.click(screen.getByRole('option', { name: 'Anyone in this workspace' }));
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+      // Clicking the row again toggles the mode dropdown closed, then open.
+      await user.click(screen.getByText('Everyone in this workspace can view'));
+      expect(modeButton).toHaveAttribute('aria-expanded', 'true');
+      await user.click(screen.getByText('Everyone in this workspace can view'));
+      expect(modeButton).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('keeps the General Access row non-interactive for viewers who cannot manage sharing', async () => {
+      const user = userEvent.setup();
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'RESTRICTED',
+        linkAccessLevel: 'VIEW',
+        workspaceAccessMode: 'WORKSPACE_MEMBERS',
+        workspaceAccessLevel: 'VIEW',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={false}
+        />
+      );
+
+      const footerText = await screen.findByText('Everyone in this workspace can view');
+      const row = footerText.closest('div.flex.items-center.gap-2\\.5');
+      expect(row).not.toHaveClass('cursor-pointer');
+
+      await user.click(footerText);
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    });
+
+    it('does not open the mode dropdown when clicking the level column or a From link', async () => {
+      const user = userEvent.setup();
+      const listener = jest.fn();
+      window.addEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
+
+      try {
+        (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+          generalAccessMode: 'RESTRICTED',
+          linkAccessLevel: 'VIEW',
+          workspaceAccessMode: 'RESTRICTED',
+          workspaceInherited: true,
+          workspaceInheritedFromId: 'space-1',
+          workspaceInheritedFromTitle: 'Engineering',
+          workspaceInheritedFromKind: 'SPACE',
+        });
+
+        render(
+          <SharePanel
+            documentId="doc-1"
+            isOpen={true}
+            onClose={mockOnClose}
+            anchorRef={anchorRef}
+            canManageSharing={true}
+          />
+        );
+
+        const modeButton = await screen.findByRole('button', {
+          name: 'Workspace general access',
+        });
+        const levelButton = screen.getByRole('button', { name: 'Workspace access level' });
+
+        await user.click(levelButton);
+        expect(levelButton).toHaveAttribute('aria-expanded', 'true');
+        expect(modeButton).toHaveAttribute('aria-expanded', 'false');
+        await user.keyboard('{Escape}');
+
+        const sourceLink = screen.getByRole('button', { name: 'From “Engineering”' });
+        await user.click(sourceLink);
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(modeButton).toHaveAttribute('aria-expanded', 'false');
+      } finally {
+        window.removeEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
+      }
     });
 
     it('shows inherited workspace access and creates an override when its level changes', async () => {
@@ -906,7 +1018,7 @@ describe('SharePanel', () => {
       expect(documentService.listCollaborators).toHaveBeenCalledWith('doc-1', 'test-token');
       expect(documentService.getSharingSettings).toHaveBeenCalledWith('doc-1', 'test-token');
 
-      expect(screen.getByPlaceholderText('Add people by email')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('Add people from workspace')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
 
       await waitFor(() => {
@@ -966,12 +1078,13 @@ describe('SharePanel', () => {
         />
       );
 
-      const emailInput = screen.getByPlaceholderText('Add people by email');
+      const emailInput = screen.getByPlaceholderText('Add people from workspace');
       await user.type(emailInput, 'charlie@example.com');
+      await waitFor(() => expect(workspaceApiService.listMembers).toHaveBeenCalled());
 
-      const inviteContainer = emailInput.closest('div');
-      expect(inviteContainer).not.toBeNull();
-      const inviteDropdown = within(inviteContainer!).getByRole('button', { name: /Can edit/i });
+      const inviteDropdown = screen.getByRole('button', {
+        name: 'Access level for new collaborators',
+      });
       expect(inviteDropdown).toBeInTheDocument();
 
       await user.click(inviteDropdown);
@@ -1763,7 +1876,7 @@ describe('SharePanel', () => {
         />
       );
 
-      const groupButton = await screen.findByRole('button', { name: /From “Parent Doc”/ });
+      const groupButton = await screen.findByRole('button', { name: 'From “Parent Doc”' });
       expect(groupButton).toBeInTheDocument();
       await user.click(groupButton);
 
@@ -1828,10 +1941,11 @@ describe('SharePanel', () => {
       const dropdowns = screen.getAllByRole('button', { name: 'Owner' });
       await user.click(dropdowns[1]);
 
+      expect(screen.getByRole('option', { name: 'Owner (inherited)' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Can edit' })).toBeInTheDocument();
       expect(
         screen.getByRole('option', { name: 'Inherit from Parent Doc (owner)' })
       ).toBeInTheDocument();
-      expect(screen.getByRole('option', { name: 'Can edit' })).toBeInTheDocument();
     });
 
     it('allows removing direct collaborator by selecting "No access"', async () => {
@@ -2072,7 +2186,7 @@ describe('SharePanel', () => {
       // The caller demoted themselves on this child but still owns the parent, so
       // their own row remains editable and can be restored to OWNER.
       await user.click(screen.getByRole('button', { name: 'Can edit' }));
-      await user.click(screen.getByRole('option', { name: 'Owner' }));
+      await user.click(screen.getByRole('option', { name: 'Owner (inherited)' }));
 
       expect(documentService.updateCollaboratorAccess).toHaveBeenCalledWith(
         'doc-1',
@@ -2243,7 +2357,7 @@ describe('SharePanel', () => {
   });
 
   describe('Hierarchical access and provenance (Notion-style)', () => {
-    it('shows a single inherited source as a flat row with source detail', async () => {
+    it('shows a single inherited source as a collapsed group', async () => {
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([
         {
           id: 'collab-owner',
@@ -2297,13 +2411,16 @@ describe('SharePanel', () => {
         expect(screen.getByText('Charlie Direct')).toBeInTheDocument();
       });
 
-      const bobRow = screen.getByText('Bob Inherited').closest('li');
-      expect(bobRow).toContainElement(screen.getByText('bob@example.com'));
-      expect(within(bobRow!).getByText('From “Engineering Wiki”')).toBeInTheDocument();
-      expect(screen.queryByText(/Document · 1 person/)).not.toBeInTheDocument();
       const charlieRow = screen.getByText('Charlie Direct').closest('li');
       expect(charlieRow).toContainElement(screen.getByText('charlie@example.com'));
+      expect(screen.queryByText('Bob Inherited')).not.toBeInTheDocument();
 
+      const groupButton = screen.getByRole('button', { name: 'From “Engineering Wiki”' });
+      expect(screen.getByText(/Document · 1 person/)).toBeInTheDocument();
+      await userEvent.click(groupButton);
+
+      const bobRow = screen.getByText('Bob Inherited').closest('li');
+      expect(bobRow).toContainElement(screen.getByText('bob@example.com'));
       expect(screen.getByRole('button', { name: /Can edit/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Can view/i })).toBeInTheDocument();
       expect(screen.queryByLabelText('Remove collaborator')).not.toBeInTheDocument();
@@ -2404,10 +2521,10 @@ describe('SharePanel', () => {
       );
 
       const originGroup = await screen.findByRole('button', {
-        name: /From “Product Docs”/,
+        name: 'From “Product Docs”',
       });
       expect(originGroup).toBeInTheDocument();
-      expect(originGroup).toHaveTextContent('Document · 2 people');
+      expect(screen.getByText('Document · 2 people')).toBeInTheDocument();
 
       // Absence checks only mean something after the roster has loaded.
       expect(screen.queryByText(/Permissions inherited from/i)).not.toBeInTheDocument();
@@ -2421,6 +2538,105 @@ describe('SharePanel', () => {
 
       await user.click(originGroup);
       expect(screen.queryByText('Bob Inherited')).not.toBeInTheDocument();
+    });
+
+    it('opens the ancestor page when clicking a From label on a document group', async () => {
+      const user = userEvent.setup();
+      const onNavigate = jest.fn();
+
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([
+        {
+          id: 'collab-inherited',
+          userId: 'user-inherited',
+          email: 'bob@example.com',
+          displayName: 'Bob Inherited',
+          accessLevel: 'EDIT',
+          inherited: true,
+          inheritedFromId: 'doc-parent',
+          inheritedFromTitle: 'Product Docs',
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'RESTRICTED',
+        linkAccessLevel: 'VIEW',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+          onNavigate={onNavigate}
+        />
+      );
+
+      await user.click(
+        await screen.findByRole('button', { name: 'From “Product Docs”, open page' })
+      );
+      expect(onNavigate).toHaveBeenCalledWith('doc-parent');
+      expect(mockOnClose).toHaveBeenCalled();
+    });
+
+    it('opens the space settings when clicking a From label on a space group', async () => {
+      const user = userEvent.setup();
+      const listener = jest.fn();
+      window.addEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
+
+      try {
+        (documentService.listCollaborators as jest.Mock).mockResolvedValue([
+          {
+            id: 'collab-inherited',
+            userId: 'user-inherited',
+            email: 'bob@example.com',
+            displayName: 'Bob Inherited',
+            accessLevel: 'EDIT',
+            inherited: true,
+            inheritedFromId: 'space-1',
+            inheritedFromTitle: 'Engineering',
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ]);
+        (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+          generalAccessMode: 'RESTRICTED',
+          linkAccessLevel: 'VIEW',
+        });
+
+        render(
+          <SharePanel
+            documentId="doc-in-space"
+            isOpen={true}
+            onClose={mockOnClose}
+            anchorRef={anchorRef}
+            canManageSharing={true}
+            documentSpace={{
+              id: 'space-1',
+              name: 'Engineering',
+              accessMode: 'PUBLIC',
+              everyoneAccessLevel: 'VIEW',
+              myAccessLevel: 'OWNER',
+              canAdminister: true,
+              archived: false,
+            }}
+          />
+        );
+
+        await user.click(
+          await screen.findByRole('button', { name: 'From “Engineering”, open space settings' })
+        );
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
+          spaceId: 'space-1',
+          tab: 'members',
+        });
+        expect(mockOnClose).toHaveBeenCalled();
+      } finally {
+        window.removeEventListener(OPEN_SPACE_SETTINGS_EVENT, listener);
+      }
     });
 
     it('allows overriding an inherited collaborator to a direct access level', async () => {
@@ -2463,7 +2679,7 @@ describe('SharePanel', () => {
         />
       );
 
-      const groupButton = await screen.findByRole('button', { name: /From “Parent Wiki”/ });
+      const groupButton = await screen.findByRole('button', { name: 'From “Parent Wiki”' });
       await user.click(groupButton);
 
       await screen.findByText('Bob Inherited');
@@ -2486,9 +2702,9 @@ describe('SharePanel', () => {
       expect(screen.queryByText('From “Parent Wiki”')).not.toBeInTheDocument();
     });
 
-    it('marks an additional source and moves the row back to it on inherit', async () => {
+    it('marks the inherited level inline and removes an override only when Inherit is chosen', async () => {
       const user = userEvent.setup();
-      (documentService.listCollaborators as jest.Mock).mockResolvedValue([
+      const collaborators = [
         {
           id: 'collab-overridden',
           userId: 'user-bob',
@@ -2500,19 +2716,13 @@ describe('SharePanel', () => {
           inheritedFromTitle: 'Design System',
           inheritedAccessLevel: 'EDIT',
         },
-      ]);
-      // Deleting the override uncovers the inherited row again.
+      ];
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue(collaborators);
       (documentService.removeCollaborator as jest.Mock).mockResolvedValue([
         {
-          id: 'collab-overridden',
-          userId: 'user-bob',
-          email: 'bob@example.com',
-          displayName: 'Bob Overridden',
+          ...collaborators[0],
           accessLevel: 'EDIT',
           inherited: true,
-          inheritedFromId: 'doc-parent',
-          inheritedFromTitle: 'Design System',
-          inheritedAccessLevel: 'EDIT',
         },
       ]);
 
@@ -2532,10 +2742,10 @@ describe('SharePanel', () => {
       const bobDropdown = screen.getByRole('button', { name: /Can view/i });
       await user.click(bobDropdown);
 
+      expect(screen.getByRole('option', { name: 'Can edit (inherited)' })).toBeInTheDocument();
       const inheritOption = screen.getByRole('option', {
         name: 'Inherit from Design System (can edit)',
       });
-      expect(inheritOption).toBeInTheDocument();
 
       await user.click(inheritOption);
 
@@ -2544,13 +2754,14 @@ describe('SharePanel', () => {
         'user-bob',
         'test-token'
       );
+      expect(documentService.updateCollaboratorAccess).not.toHaveBeenCalled();
 
       await waitFor(() => {
         expect(screen.getByText('From “Design System”')).toBeInTheDocument();
       });
       expect(screen.queryByText('Overrides “Design System”')).not.toBeInTheDocument();
 
-      const groupButton = screen.getByRole('button', { name: /From “Design System”/ });
+      const groupButton = screen.getByRole('button', { name: 'From “Design System”' });
       await user.click(groupButton);
       expect(screen.getByText('Bob Overridden')).toBeInTheDocument();
     });
@@ -2733,11 +2944,11 @@ describe('SharePanel', () => {
         />
       );
 
-      await screen.findByRole('button', { name: 'Overrides Parent Wiki' });
+      await screen.findByRole('button', { name: 'Overrides “Parent Wiki”' });
       expect(
         screen.queryByText('Anyone on the internet with the link can edit')
       ).not.toBeInTheDocument();
-      const overridesButton = screen.getByRole('button', { name: 'Overrides Parent Wiki' });
+      const overridesButton = screen.getByRole('button', { name: 'Overrides “Parent Wiki”' });
       await user.click(overridesButton);
       expect(mockNavigate).toHaveBeenCalledWith('doc-parent');
     });
@@ -2785,13 +2996,13 @@ describe('SharePanel', () => {
         { generalAccessMode: 'ANYONE_WITH_LINK', linkAccessLevel: 'EDIT' },
         'test-token'
       );
-      await screen.findByRole('button', { name: 'Overrides Parent Wiki' });
+      await screen.findByRole('button', { name: 'Overrides “Parent Wiki”' });
       expect(
         screen.queryByText('Anyone on the internet with the link can edit')
       ).not.toBeInTheDocument();
     });
 
-    it('shows a Blocked from badge and Inherit option for a blocked link, without extra buttons', async () => {
+    it('shows a Blocked from badge and inline inherited mode for a blocked link, without extra buttons', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
@@ -2802,6 +3013,7 @@ describe('SharePanel', () => {
         inheritedFromId: 'doc-parent',
         inheritedFromTitle: 'Parent Wiki',
         linkInheritBlocked: true,
+        inheritedLinkAccessLevel: 'EDIT',
       });
       (documentService.updateSharingSettings as jest.Mock).mockResolvedValue({
         generalAccessMode: 'RESTRICTED',
@@ -2811,6 +3023,7 @@ describe('SharePanel', () => {
         inheritedFromId: 'doc-parent',
         inheritedFromTitle: 'Parent Wiki',
         linkInheritBlocked: false,
+        inheritedLinkAccessLevel: 'EDIT',
       });
 
       render(
@@ -2823,7 +3036,7 @@ describe('SharePanel', () => {
         />
       );
 
-      const badge = await screen.findByRole('button', { name: 'Blocked from Parent Wiki' });
+      const badge = await screen.findByRole('button', { name: 'Blocked from “Parent Wiki”' });
       expect(badge).toHaveAttribute('title', 'Blocks inheritance from Parent Wiki');
       // The badge replaces the description, so the helper sentence stays hidden.
       expect(
@@ -2834,7 +3047,8 @@ describe('SharePanel', () => {
       expect(screen.queryByText('Inheritance blocked')).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Restricted' }));
-      await user.click(screen.getByRole('option', { name: 'Inherit from Parent Wiki' }));
+      expect(screen.getByRole('option', { name: 'Inherit from Parent Wiki' })).toBeInTheDocument();
+      await user.click(screen.getByRole('option', { name: 'Anyone with the link (inherited)' }));
 
       expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
         'doc-child',
@@ -2847,7 +3061,7 @@ describe('SharePanel', () => {
       ).not.toBeInTheDocument();
     });
 
-    it('offers the generic Resume inheriting action when a blocked link has no visible source', async () => {
+    it('offers Resume inheriting and clears the block when a redacted live grant exists', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
@@ -2858,6 +3072,7 @@ describe('SharePanel', () => {
         inheritedFromId: null,
         inheritedFromTitle: null,
         linkInheritBlocked: true,
+        inheritedLinkAccessLevel: 'VIEW',
       });
       (documentService.updateSharingSettings as jest.Mock).mockResolvedValue({
         generalAccessMode: 'RESTRICTED',
@@ -2877,7 +3092,8 @@ describe('SharePanel', () => {
       );
 
       await user.click(await screen.findByRole('button', { name: 'Restricted' }));
-      await user.click(screen.getByRole('option', { name: 'Resume inheriting' }));
+      expect(screen.getByRole('option', { name: 'Resume inheriting' })).toBeInTheDocument();
+      await user.click(screen.getByRole('option', { name: 'Anyone with the link (inherited)' }));
 
       // Resuming inheritance clears the block; it must not enable an own link.
       expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
@@ -2887,7 +3103,51 @@ describe('SharePanel', () => {
       );
     });
 
-    it('pins an inherited link mode as an explicit own override when selecting Anyone with the link', async () => {
+    it('enables an own link on first selection when blocked and no live inherited grant remains', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'RESTRICTED',
+        linkAccessLevel: 'VIEW',
+        hasActiveLink: false,
+        inherited: false,
+        inheritedFromId: null,
+        inheritedFromTitle: null,
+        linkInheritBlocked: true,
+        inheritedLinkAccessLevel: null,
+      });
+      (documentService.updateSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'ANYONE_WITH_LINK',
+        linkAccessLevel: 'VIEW',
+        hasActiveLink: true,
+        linkInheritBlocked: false,
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Restricted' }));
+      await user.click(screen.getByRole('option', { name: 'Anyone with the link' }));
+
+      expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
+        'doc-child',
+        {
+          generalAccessMode: 'ANYONE_WITH_LINK',
+          linkAccessLevel: 'VIEW',
+          linkInheritBlocked: false,
+        },
+        'test-token'
+      );
+    });
+
+    it('does not write an override when selecting the inherited link mode', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
@@ -2917,11 +3177,7 @@ describe('SharePanel', () => {
       const option = screen.getByRole('option', { name: /^Anyone with the link/i });
       await user.click(option);
 
-      expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
-        'doc-child',
-        { generalAccessMode: 'ANYONE_WITH_LINK', linkAccessLevel: 'VIEW' },
-        'test-token'
-      );
+      expect(documentService.updateSharingSettings).not.toHaveBeenCalled();
     });
 
     it('does not write an override when re-selecting the explicit own mode', async () => {
@@ -2966,6 +3222,7 @@ describe('SharePanel', () => {
         inherited: false,
         inheritedFromId: 'doc-parent',
         inheritedFromTitle: 'Parent Wiki',
+        inheritedAccessLevel: 'VIEW',
         linkInheritBlocked: false,
       });
       (documentService.updateSharingSettings as jest.Mock).mockResolvedValue({
@@ -2988,14 +3245,10 @@ describe('SharePanel', () => {
         />
       );
 
-      await screen.findByRole('button', { name: 'Overrides Parent Wiki' });
-      expect(
-        screen.queryByText('Anyone on the internet with the link can edit')
-      ).not.toBeInTheDocument();
-
+      await screen.findByRole('button', { name: 'Overrides “Parent Wiki”' });
       await user.click(screen.getByRole('button', { name: 'Anyone with the link' }));
-      await user.click(screen.getByRole('option', { name: 'Inherit from Parent Wiki' }));
 
+      await user.click(screen.getByRole('option', { name: 'Inherit from Parent Wiki' }));
       expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
         'doc-child',
         { generalAccessMode: 'RESTRICTED', linkInheritBlocked: false },
@@ -3035,7 +3288,7 @@ describe('SharePanel', () => {
         />
       );
 
-      await screen.findByRole('button', { name: 'Overrides Parent Wiki' });
+      await screen.findByRole('button', { name: 'Overrides “Parent Wiki”' });
       await user.click(screen.getByRole('button', { name: 'Anyone with the link' }));
       await user.click(screen.getByRole('option', { name: 'Restricted' }));
 
@@ -3223,7 +3476,7 @@ describe('SharePanel', () => {
       workspaceAccessLevel: 'VIEW',
     };
 
-    it('restores inherited workspace access instead of keeping an override', async () => {
+    it('marks the matching inherited level inline and offers Inherit on a workspace override', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
@@ -3233,6 +3486,7 @@ describe('SharePanel', () => {
         workspaceInherited: false,
         workspaceInheritedFromId: 'doc-parent',
         workspaceInheritedFromTitle: 'Parent Wiki',
+        workspaceInheritedAccessLevel: 'VIEW',
       });
 
       render(
@@ -3245,14 +3499,12 @@ describe('SharePanel', () => {
         />
       );
 
-      await user.click(await screen.findByRole('button', { name: 'Workspace general access' }));
-      await user.click(screen.getByRole('option', { name: 'Inherit from Parent Wiki' }));
+      await user.click(await screen.findByRole('button', { name: 'Workspace access level' }));
+      expect(screen.getByRole('option', { name: 'Can view (inherited)' })).toBeInTheDocument();
+      await user.keyboard('{Escape}');
 
-      expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
-        'doc-child',
-        { workspaceAccessMode: 'RESTRICTED', workspaceInheritBlocked: false },
-        'test-token'
-      );
+      await user.click(screen.getByRole('button', { name: 'Workspace general access' }));
+      expect(screen.getByRole('option', { name: 'Inherit from Parent Wiki' })).toBeInTheDocument();
     });
 
     it('does not rewrite the workspace mode when it is already enabled', async () => {
@@ -3280,7 +3532,7 @@ describe('SharePanel', () => {
       expect(documentService.updateSharingSettings).not.toHaveBeenCalled();
     });
 
-    it('clears a workspace block when the link row enables workspace access', async () => {
+    it('does not duplicate the workspace option on the link row while workspace access is blocked', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
@@ -3288,6 +3540,7 @@ describe('SharePanel', () => {
         generalAccessMode: 'ANYONE_WITH_LINK',
         hasActiveLink: true,
         workspaceInheritBlocked: true,
+        workspaceInheritedAccessLevel: 'EDIT',
       });
 
       render(
@@ -3301,13 +3554,17 @@ describe('SharePanel', () => {
       );
 
       await user.click(await screen.findByRole('button', { name: 'Anyone with the link' }));
-      await user.click(screen.getByRole('option', { name: 'Anyone in this workspace' }));
+      expect(
+        screen.queryByRole('option', { name: /Anyone in this workspace/i })
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Workspace general access' }));
+      await user.click(screen.getByRole('option', { name: /Anyone in this workspace/i }));
 
       expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
         'doc-1',
         {
-          workspaceAccessMode: 'WORKSPACE_MEMBERS',
-          workspaceAccessLevel: 'VIEW',
+          workspaceAccessMode: 'RESTRICTED',
           workspaceInheritBlocked: false,
         },
         'test-token'
@@ -4054,7 +4311,7 @@ describe('SharePanel', () => {
       await waitFor(() => expect(documentService.listCollaborators).toHaveBeenCalledTimes(1));
 
       // Invite Bob while the initial load is still in flight (same effect, not cancelled)
-      const input = screen.getByPlaceholderText('Add people by email');
+      const input = screen.getByPlaceholderText('Add people from workspace');
       await user.type(input, 'bob@example.com');
       await user.click(screen.getByRole('button', { name: 'Add' }));
       await waitFor(() => expect(documentService.upsertCollaborator).toHaveBeenCalled());
@@ -4147,7 +4404,7 @@ describe('SharePanel', () => {
       expect(await screen.findByRole('button', { name: 'Can edit' })).toBeInTheDocument();
     });
 
-    it('queues the invite when Enter is pressed in the email field', async () => {
+    it('turns a typed member into a pill on Enter, and queues the invite on the next Enter', async () => {
       const user = userEvent.setup();
       (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
       (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
@@ -4162,9 +4419,13 @@ describe('SharePanel', () => {
           canManageSharing={true}
         />
       );
-      const input = await screen.findByPlaceholderText('Add people by email');
+      const input = await screen.findByPlaceholderText('Add people from workspace');
       await user.type(input, 'bob@example.com');
-      fireEvent.keyDown(input, { key: 'Enter' });
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Remove Bob Smith' })).toBeInTheDocument();
+      expect(documentService.upsertCollaborator).not.toHaveBeenCalled();
+
+      await user.keyboard('{Enter}');
 
       await waitFor(() =>
         expect(documentService.upsertCollaborator).toHaveBeenCalledWith(
@@ -4173,6 +4434,250 @@ describe('SharePanel', () => {
           'test-token'
         )
       );
+    });
+
+    it('adds multiple comma-separated workspace members and preserves failed pills on partial failure', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+      (documentService.upsertCollaborator as jest.Mock)
+        .mockResolvedValueOnce([
+          {
+            userId: 'user-2',
+            email: 'bob@example.com',
+            displayName: 'Bob Smith',
+            accessLevel: 'EDIT',
+            addedAt: '2026-01-01T00:00:00Z',
+          },
+        ])
+        .mockRejectedValueOnce(new DocumentServiceApiError('Member left workspace', 404));
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      await user.type(input, 'bob@example.com, charlie@example.com, ');
+
+      expect(screen.getByRole('button', { name: 'Remove Bob Smith' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove Charlie New' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Add (2) people' }));
+
+      await waitFor(() => {
+        expect(documentService.upsertCollaborator).toHaveBeenNthCalledWith(
+          1,
+          'doc-1',
+          { email: 'bob@example.com', accessLevel: 'EDIT' },
+          'test-token'
+        );
+        expect(documentService.upsertCollaborator).toHaveBeenNthCalledWith(
+          2,
+          'doc-1',
+          { email: 'charlie@example.com', accessLevel: 'EDIT' },
+          'test-token'
+        );
+      });
+
+      // Bob succeeded and is removed from pills; Charlie stays for retry/removal
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Remove Bob Smith' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Remove Charlie New' })).toBeInTheDocument();
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Added 1 person. Could not add Charlie New: Member left workspace'
+      );
+      expect(await screen.findByText('Added just now')).toBeInTheDocument();
+    });
+
+    it('reports each failed invite with its own error when multiple invites fail', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+      (workspaceApiService.listMembers as jest.Mock).mockResolvedValue([
+        ...defaultWorkspaceMembers,
+        {
+          userId: 'user-4',
+          email: 'diana@example.com',
+          displayName: 'Diana Prince',
+          role: 'MEMBER' as const,
+          joinedAt: '2026-01-01T00:00:00Z',
+        },
+      ]);
+      (documentService.upsertCollaborator as jest.Mock)
+        .mockRejectedValueOnce(new DocumentServiceApiError('Member left workspace', 404))
+        .mockRejectedValueOnce(new DocumentServiceApiError('Internal error', 500));
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      await user.click(input);
+      expect(await screen.findByText('Diana Prince')).toBeInTheDocument();
+      await user.type(input, 'charlie@example.com, diana@example.com, ');
+
+      await user.click(screen.getByRole('button', { name: 'Add (2) people' }));
+      await waitFor(() => expect(documentService.upsertCollaborator).toHaveBeenCalledTimes(2));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not add Charlie New: Member left workspace; Diana Prince: Internal error'
+      );
+      expect(screen.getByRole('button', { name: 'Remove Charlie New' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove Diana Prince' })).toBeInTheDocument();
+    });
+
+    it('clears the invite notice when switching documents while open', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([
+        {
+          id: 'collab-2',
+          userId: 'user-2',
+          email: 'bob@example.com',
+          displayName: 'Bob Collab',
+          accessLevel: 'EDIT',
+        },
+      ]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      const { rerender } = render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      await waitFor(() => expect(workspaceApiService.listMembers).toHaveBeenCalled());
+      expect(await screen.findByText('Bob Collab')).toBeInTheDocument();
+      await user.type(input, 'bob@example.com, ');
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Bob Smith already has access to this page.'
+      );
+
+      rerender(
+        <SharePanel
+          documentId="doc-2"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await waitFor(() =>
+        expect(documentService.listCollaborators).toHaveBeenCalledWith('doc-2', 'test-token')
+      );
+      expect(
+        screen.queryByText('Bob Smith already has access to this page.')
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the share panel open while picking a member from the portaled suggestions', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      // Let SharePanel attach its outside-click listener before opening the menu.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await user.click(input);
+
+      const listbox = await screen.findByRole('listbox', { name: 'Workspace members' });
+      const dialog = screen.getByRole('dialog', { name: 'Share document' });
+      expect(dialog).not.toContainElement(listbox);
+
+      await user.click(within(listbox).getByText('Charlie New'));
+
+      expect(screen.getByRole('dialog', { name: 'Share document' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove Charlie New' })).toBeInTheDocument();
+      expect(mockOnClose).not.toHaveBeenCalled();
+    });
+
+    it('closes the member suggestions dropdown on Escape before closing the share panel', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      await user.click(input);
+      expect(screen.getByRole('listbox', { name: 'Workspace members' })).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('listbox', { name: 'Workspace members' })).not.toBeInTheDocument();
+      expect(mockOnClose).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+      expect(mockOnClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears selected invite pills when switching documents while open', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      const { rerender } = render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const input = await screen.findByPlaceholderText('Add people from workspace');
+      await user.type(input, 'bob@example.com, ');
+      expect(screen.getByRole('button', { name: 'Remove Bob Smith' })).toBeInTheDocument();
+
+      rerender(
+        <SharePanel
+          documentId="doc-2"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      expect(screen.queryByRole('button', { name: 'Remove Bob Smith' })).not.toBeInTheDocument();
     });
 
     it('shows the saving marker while an invite is in flight', async () => {
@@ -4195,7 +4700,7 @@ describe('SharePanel', () => {
           canManageSharing={true}
         />
       );
-      const input = await screen.findByPlaceholderText('Add people by email');
+      const input = await screen.findByPlaceholderText('Add people from workspace');
       await user.type(input, 'bob@example.com');
       await user.click(screen.getByRole('button', { name: 'Add' }));
 
@@ -4264,6 +4769,209 @@ describe('SharePanel', () => {
         );
       });
       expect(screen.getByRole('button', { name: 'Anyone with the link' })).toBeEnabled();
+    });
+  });
+
+  describe('Inherited no-op and layout edge cases', () => {
+    const baseSettings = {
+      generalAccessMode: 'RESTRICTED',
+      linkAccessLevel: 'VIEW',
+      workspaceAccessMode: 'RESTRICTED',
+      workspaceAccessLevel: 'VIEW',
+    };
+
+    it('ignores re-selecting the current level on an inherited collaborator row', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([
+        {
+          id: 'collab-inherited',
+          userId: 'user-inherited',
+          email: 'bob@example.com',
+          displayName: 'Bob Inherited',
+          accessLevel: 'EDIT',
+          inherited: true,
+          inheritedFromId: 'doc-parent',
+          inheritedFromTitle: 'Parent Wiki',
+          inheritedAccessLevel: 'EDIT',
+        },
+      ]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'From “Parent Wiki”' }));
+      await screen.findByText('Bob Inherited');
+      await user.click(screen.getByRole('button', { name: /Can edit/i }));
+      await user.click(screen.getByRole('option', { name: /Can edit/i }));
+
+      expect(documentService.updateCollaboratorAccess).not.toHaveBeenCalled();
+    });
+
+    it('unblocks a blocked workspace audience by selecting workspace members', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        ...baseSettings,
+        workspaceInheritBlocked: true,
+        workspaceInheritedFromId: 'doc-parent',
+        workspaceInheritedFromTitle: 'Parent Wiki',
+        workspaceInheritedAccessLevel: 'EDIT',
+      });
+      (documentService.updateSharingSettings as jest.Mock).mockResolvedValue({
+        ...baseSettings,
+        workspaceInheritBlocked: false,
+        workspaceInherited: true,
+        workspaceInheritedFromId: 'doc-parent',
+        workspaceInheritedFromTitle: 'Parent Wiki',
+        workspaceInheritedAccessLevel: 'EDIT',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Workspace general access' }));
+      await user.click(screen.getByRole('option', { name: /Anyone in this workspace/i }));
+
+      expect(documentService.updateSharingSettings).toHaveBeenCalledWith(
+        'doc-child',
+        { workspaceAccessMode: 'RESTRICTED', workspaceInheritBlocked: false },
+        'test-token'
+      );
+    });
+
+    it('ignores re-selecting the inherited workspace level', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        ...baseSettings,
+        workspaceAccessLevel: 'COMMENT',
+        workspaceInherited: true,
+        workspaceInheritedFromId: 'doc-parent',
+        workspaceInheritedFromTitle: 'Parent Wiki',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      const levelButton = await screen.findByRole('button', { name: 'Workspace access level' });
+      expect(levelButton).toHaveTextContent('Can comment');
+      await user.click(levelButton);
+      await user.click(screen.getByRole('option', { name: /Can comment/i }));
+
+      expect(documentService.updateSharingSettings).not.toHaveBeenCalled();
+    });
+
+    it('ignores re-selecting the inherited link level when it has no expiry', async () => {
+      const user = userEvent.setup();
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue({
+        generalAccessMode: 'RESTRICTED',
+        linkAccessLevel: 'VIEW',
+        hasActiveLink: false,
+        inherited: true,
+        inheritedFromId: 'doc-parent',
+        inheritedFromTitle: 'Parent Wiki',
+      });
+
+      render(
+        <SharePanel
+          documentId="doc-child"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await screen.findByRole('button', { name: 'From “Parent Wiki”' });
+      await user.click(screen.getByRole('button', { name: /Can view/i }));
+      await user.click(screen.getByRole('option', { name: /Can view/i }));
+
+      expect(documentService.updateSharingSettings).not.toHaveBeenCalled();
+    });
+
+    it('uses the full viewport width for the panel on narrow screens', async () => {
+      const originalInnerWidth = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+      anchorButton.getBoundingClientRect = () =>
+        ({
+          bottom: 100,
+          right: 380,
+          left: 100,
+          top: 60,
+          width: 280,
+          height: 40,
+          x: 100,
+          y: 60,
+          toJSON: () => ({}),
+        }) as DOMRect;
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      try {
+        render(
+          <SharePanel
+            documentId="doc-1"
+            isOpen={true}
+            onClose={mockOnClose}
+            anchorRef={anchorRef}
+            canManageSharing={true}
+          />
+        );
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveStyle({ top: '108px', right: '0px' });
+      } finally {
+        Object.defineProperty(window, 'innerWidth', {
+          configurable: true,
+          value: originalInnerWidth,
+        });
+      }
+    });
+
+    it('closes when a mousedown target is not an Element', async () => {
+      (documentService.listCollaborators as jest.Mock).mockResolvedValue([]);
+      (documentService.getSharingSettings as jest.Mock).mockResolvedValue(baseSettings);
+
+      render(
+        <SharePanel
+          documentId="doc-1"
+          isOpen={true}
+          onClose={mockOnClose}
+          anchorRef={anchorRef}
+          canManageSharing={true}
+        />
+      );
+
+      await screen.findByText('General Access');
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      fireEvent.mouseDown(document);
+
+      expect(mockOnClose).toHaveBeenCalled();
     });
   });
 });

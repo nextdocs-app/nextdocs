@@ -78,7 +78,7 @@ export function CoverPickerPanel({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="flex-shrink-0 rounded-md p-1.5 text-muted-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-card-foreground cursor-pointer"
+          className="flex-shrink-0 rounded-md p-1.5 text-muted-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-card-foreground focus-visible:nd-focus-outline cursor-pointer"
         >
           <Close size={16} />
         </button>
@@ -114,7 +114,7 @@ export function CoverPickerPanel({
               type="button"
               disabled={isUploading}
               onClick={() => fileInputRef.current?.click()}
-              className="rounded-md border border-border px-3 py-1.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              className="rounded-md border border-border px-3 py-1.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-[var(--nd-toolbar-hover-bg)] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:nd-focus-outline cursor-pointer"
             >
               {isUploading ? 'Uploading…' : 'Choose a file'}
             </button>

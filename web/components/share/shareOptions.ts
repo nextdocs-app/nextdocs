@@ -10,6 +10,8 @@ export interface DropdownOption<T extends string = string> {
   value: T;
   label: string;
   description?: string;
+  /** Muted non-truncating suffix rendered in brackets, e.g. "inherited". */
+  suffix?: string;
   dividerBefore?: boolean;
   isDestructive?: boolean;
 }
@@ -17,6 +19,63 @@ export interface DropdownOption<T extends string = string> {
 export type CollaboratorDropdownValue = CollaboratorAccessLevel | 'INHERIT' | 'LEAVE';
 export type GeneralAccessModeDropdownValue =
   DocumentGeneralAccessMode | DocumentWorkspaceAccessMode | 'INHERIT';
+
+/** Marks the option matching the inherited value with a muted `(inherited)` suffix. */
+export function withInheritedSuffix<T extends string>(
+  options: DropdownOption<T>[],
+  inheritedValue: T | null | undefined
+): DropdownOption<T>[] {
+  if (!inheritedValue) return options;
+  return options.map((opt) =>
+    opt.value === inheritedValue ? { ...opt, suffix: 'inherited' } : opt
+  );
+}
+
+const ISO_INSTANT_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2})(?::?(\d{2}))?)$/i;
+
+function parseInstantNanos(value: string): bigint | null {
+  const match = ISO_INSTANT_RE.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second, frac = '', tz, sign, offH, offM = '00'] = match;
+  const y = Number(year);
+  const mo = Number(month);
+  const d = Number(day);
+  const h = Number(hour);
+  const mi = Number(minute);
+  const s = Number(second);
+  const wholeMs = Date.UTC(y, mo - 1, d, h, mi, s);
+  if (Number.isNaN(wholeMs)) return null;
+  const check = new Date(wholeMs);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== mo - 1 ||
+    check.getUTCDate() !== d ||
+    check.getUTCHours() !== h ||
+    check.getUTCMinutes() !== mi ||
+    check.getUTCSeconds() !== s
+  ) {
+    return null;
+  }
+  let offsetMinutes = 0;
+  if (tz.toUpperCase() !== 'Z') {
+    const oh = Number(offH);
+    const om = Number(offM);
+    if (oh > 23 || om > 59) return null;
+    offsetMinutes = (sign === '-' ? -1 : 1) * (oh * 60 + om);
+  }
+  const utcSeconds = BigInt(Math.floor(wholeMs / 1000)) - BigInt(offsetMinutes * 60);
+  const nanos = BigInt(frac.padEnd(9, '0'));
+  return utcSeconds * BigInt(1_000_000_000) + nanos;
+}
+
+/** Compares two optional ISO timestamps by instant at nanosecond precision; null matches only null. */
+export function sameInstant(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return !a && !b;
+  const aNanos = parseInstantNanos(a);
+  const bNanos = parseInstantNanos(b);
+  return aNanos !== null && bNanos !== null && aNanos === bNanos;
+}
 
 export const ACCESS_LABELS: Record<string, string> = {
   VIEW: 'Can view',
@@ -71,6 +130,8 @@ export interface GeneralAccessSettings {
   inheritedFromTitle?: string | null;
   linkInheritBlocked?: boolean | null;
   linkExpiresAt?: string | null;
+  inheritedLinkAccessLevel?: DocumentAccessLevel | null;
+  inheritedLinkExpiresAt?: string | null;
 }
 
 export type GeneralAccessState = 'own' | 'inherited' | 'blocked' | 'expired' | 'private';
@@ -82,6 +143,10 @@ export interface GeneralAccessViewModel {
   isInheritedPublicLink: boolean;
   hasEffectivePublicLink: boolean;
   showInheritOption: boolean;
+  /** Level the page inherits from the nearest ancestor, when one is available. */
+  inheritedLevel: DocumentAccessLevel | null;
+  /** Mode option that resolves back to inheritance when a live inherited grant is blocked. */
+  inheritedMode: DocumentGeneralAccessMode | null;
   showProvenanceBadge: boolean;
   provenanceBadgePrefix: 'Overrides' | 'Blocked from';
   provenanceBadgeTooltip: string;
@@ -129,6 +194,17 @@ export function getGeneralAccessViewModel(
           ? 'own'
           : 'private';
 
+  const inheritedLevel: DocumentAccessLevel | null =
+    state === 'inherited'
+      ? settings?.linkExpiresAt && settings.inheritedLinkExpiresAt
+        ? null
+        : (settings?.inheritedLinkAccessLevel ?? settings?.linkAccessLevel ?? null)
+      : state === 'own' &&
+          settings?.inheritedLinkAccessLevel &&
+          sameInstant(settings.linkExpiresAt, settings.inheritedLinkExpiresAt)
+        ? settings.inheritedLinkAccessLevel
+        : null;
+
   return {
     state,
     hasOwnPublicLink,
@@ -138,6 +214,9 @@ export function getGeneralAccessViewModel(
     // collaborator row's Inherit option. A block offers it even when the parent
     // source is redacted; the generic label needs no title.
     showInheritOption: isOverridingPublicLink || isLinkBlocked,
+    inheritedLevel,
+    inheritedMode:
+      state === 'blocked' && settings?.inheritedLinkAccessLevel ? 'ANYONE_WITH_LINK' : null,
     showProvenanceBadge: isOverridingPublicLink || isBlockedWithAncestor,
     provenanceBadgePrefix: isBlockedWithAncestor ? 'Blocked from' : 'Overrides',
     provenanceBadgeTooltip: isBlockedWithAncestor
@@ -159,6 +238,7 @@ export interface WorkspaceAccessSettings {
   workspaceInheritedFromId?: string | null;
   workspaceInheritedFromTitle?: string | null;
   workspaceInheritBlocked?: boolean | null;
+  workspaceInheritedAccessLevel?: DocumentAccessLevel | null;
 }
 
 export type WorkspaceAccessState = 'own' | 'inherited' | 'blocked' | 'private';
@@ -174,6 +254,10 @@ export interface WorkspaceAccessViewModel {
   isWorkspaceBlocked: boolean;
   showInheritOption: boolean;
   inheritFromTitle: string;
+  /** Level the page inherits from the nearest ancestor or space, when one is available. */
+  inheritedLevel: DocumentAccessLevel | null;
+  /** Mode option that resolves back to inheritance when a live inherited grant is blocked. */
+  inheritedMode: DocumentWorkspaceAccessMode | null;
   sourceTitle: string | null;
   sourceId: string | null;
   sourceKind: SharingSourceKind | null;
@@ -215,8 +299,7 @@ export function getWorkspaceAccessViewModel(
         ? 'inherited'
         : 'private';
 
-  // A block or an override still names the source it shadows or replaces, so the row can
-  // offer "Inherit from X" instead of a dead end.
+  // A block or an override still names the source it shadows or replaces.
   const showSourceBadge = hasSource && (hasOwn || isBlocked || isInherited);
   const sourceBadgePrefix: WorkspaceAccessViewModel['sourceBadgePrefix'] = isBlocked
     ? 'Blocked from'
@@ -225,11 +308,19 @@ export function getWorkspaceAccessViewModel(
       : 'From';
   const sourceBadgeTooltip = !showSourceBadge
     ? ''
-    : isBlocked
-      ? `Blocks inheritance from ${sourceTitle}`
-      : hasOwn
-        ? `Overrides ${sourceTitle}`
-        : `From “${sourceTitle}”`;
+    : !sourceTitle
+      ? sourceBadgePrefix
+      : isBlocked
+        ? `Blocks inheritance from ${sourceTitle}`
+        : hasOwn
+          ? `Overrides ${sourceTitle}`
+          : `From “${sourceTitle}”`;
+
+  const inheritedLevel: DocumentAccessLevel | null =
+    state === 'inherited' || state === 'own'
+      ? (settings?.workspaceInheritedAccessLevel ??
+        (isInherited ? (settings?.workspaceAccessLevel ?? null) : null))
+      : null;
 
   return {
     state,
@@ -243,6 +334,9 @@ export function getWorkspaceAccessViewModel(
     // hides which source that is; undoing an override needs a source to name.
     showInheritOption: isBlocked || (hasOwn && hasSource),
     inheritFromTitle: showSourceBadge ? (sourceTitle ?? '') : '',
+    inheritedLevel,
+    inheritedMode:
+      isBlocked && settings?.workspaceInheritedAccessLevel ? 'WORKSPACE_MEMBERS' : null,
     sourceTitle: showSourceBadge ? sourceTitle : null,
     sourceId: showSourceBadge ? sourceId : null,
     sourceKind: showSourceBadge ? sourceKind : null,
@@ -260,13 +354,15 @@ export function getGeneralAccessModeOptions({
   canAddLink,
   showInheritOption,
   inheritFromTitle,
+  inheritedMode,
 }: {
   current: DocumentGeneralAccessMode | DocumentWorkspaceAccessMode;
   canRestrict: boolean;
   canAddWorkspace: boolean;
   canAddLink: boolean;
-  showInheritOption: boolean;
+  showInheritOption?: boolean;
   inheritFromTitle?: string | null;
+  inheritedMode?: DocumentGeneralAccessMode | DocumentWorkspaceAccessMode | null;
 }): DropdownOption<GeneralAccessModeDropdownValue>[] {
   const options: DropdownOption<GeneralAccessModeDropdownValue>[] = [];
   if (canRestrict || current === 'RESTRICTED') {
@@ -290,12 +386,13 @@ export function getGeneralAccessModeOptions({
       description: 'Anyone with the link can access',
     });
   }
+  const result = withInheritedSuffix(options, inheritedMode ?? null);
   if (showInheritOption) {
     const parentTitle = normalizeTitle(inheritFromTitle, '');
-    options.push({
+    result.push({
       value: 'INHERIT',
       label: parentTitle ? `Inherit from ${parentTitle}` : 'Resume inheriting',
     });
   }
-  return options;
+  return result;
 }

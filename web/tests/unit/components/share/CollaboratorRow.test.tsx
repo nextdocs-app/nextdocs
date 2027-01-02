@@ -45,49 +45,73 @@ describe('getCollaboratorRowOptions', () => {
     ]);
   });
 
-  it('offers INHERIT when overriding an ancestor grant with a title', () => {
+  it('marks the inherited level (inherited) and offers Inherit on an overridden ALLOW row', () => {
     const collab = createCollaborator({
       inherited: false,
       inheritedFromId: 'parent-1',
       inheritedFromTitle: 'Roadmap',
       inheritedAccessLevel: 'EDIT',
+      accessLevel: 'VIEW',
     });
     const options = getCollaboratorRowOptions(collab);
 
-    const inheritOption = options.find((o) => o.value === 'INHERIT');
-    expect(inheritOption).toBeDefined();
-    expect(inheritOption?.label).toBe('Inherit from Roadmap (can edit)');
-    expect(options.map((o) => o.value).filter((v) => v === 'NO_ACCESS' || v === 'INHERIT')).toEqual(
-      ['INHERIT', 'NO_ACCESS']
-    );
+    expect(options.find((o) => o.value === 'INHERIT')).toEqual({
+      value: 'INHERIT',
+      label: 'Inherit from Roadmap (can edit)',
+      dividerBefore: false,
+    });
+    expect(options.find((o) => o.value === 'EDIT')?.suffix).toBe('inherited');
+    expect(options.find((o) => o.value === 'VIEW')?.suffix).toBeUndefined();
+    expect(options.map((o) => o.value).filter((v) => v === 'NO_ACCESS')).toEqual(['NO_ACCESS']);
   });
 
-  it('offers INHERIT with fallback title when overriding an untitled ancestor page', () => {
+  it('marks the inherited level (inherited) on an overridden No access row', () => {
     const collab = createCollaborator({
       inherited: false,
       inheritedFromId: 'parent-1',
       inheritedFromTitle: '   ',
       inheritedAccessLevel: 'VIEW',
+      accessLevel: 'NO_ACCESS',
     });
     const options = getCollaboratorRowOptions(collab);
 
-    const inheritOption = options.find((o) => o.value === 'INHERIT');
-    expect(inheritOption).toBeDefined();
-    expect(inheritOption?.label).toBe('Inherit from parent page (can view)');
+    expect(options.find((o) => o.value === 'VIEW')?.suffix).toBe('inherited');
+    expect(options.find((o) => o.value === 'NO_ACCESS')?.suffix).toBeUndefined();
   });
 
-  it('offers only No access for an inherited collaborator row', () => {
+  it('offers the full ladder and No access for an inherited collaborator row', () => {
     const collab = createCollaborator({
       inherited: true,
       inheritedFromId: 'parent-1',
       inheritedFromTitle: 'Roadmap',
+      accessLevel: 'EDIT',
     });
     const options = getCollaboratorRowOptions(collab);
 
     const values = options.map((o) => o.value);
     expect(values).toContain('NO_ACCESS');
-    expect(values).not.toContain('INHERIT');
     expect(values).not.toContain('LEAVE');
+    expect(values).not.toContain('INHERIT');
+    expect(options.find((o) => o.value === 'EDIT')?.suffix).toBe('inherited');
+  });
+
+  it('omits the suffix on direct rows without an inherited source', () => {
+    const options = getCollaboratorRowOptions(createCollaborator({ accessLevel: 'OWNER' }));
+    expect(options.every((o) => o.suffix === undefined)).toBe(true);
+  });
+
+  it('keeps Leave and the suffix on a self override row', () => {
+    const options = getCollaboratorRowOptions(
+      createCollaborator({
+        accessLevel: 'VIEW',
+        inherited: false,
+        inheritedFromId: 'parent-1',
+        inheritedAccessLevel: 'EDIT',
+      }),
+      { isSelf: true }
+    );
+    expect(options.map((o) => o.value)).toContain('LEAVE');
+    expect(options.find((o) => o.value === 'EDIT')?.suffix).toBe('inherited');
   });
 
   it("offers no change to a non-admin on somebody else's row", () => {
@@ -187,5 +211,11 @@ describe('CollaboratorRow', () => {
     // No ancestor to name, so the row is just the person.
     expect(screen.queryByText(/inherited/i)).not.toBeInTheDocument();
     expect(screen.getByText('User One')).toBeInTheDocument();
+  });
+
+  it('falls back to the raw access level when the row has no editable options', () => {
+    renderRow({ accessLevel: 'CUSTOM' as never });
+
+    expect(screen.getByText('CUSTOM')).toBeInTheDocument();
   });
 });

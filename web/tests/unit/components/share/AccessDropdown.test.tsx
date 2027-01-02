@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { AccessDropdown } from '@/components/share/AccessDropdown';
 import { getCollaboratorRowOptions } from '@/components/share/CollaboratorRow';
-import { normalizeTitle } from '@/components/share/shareOptions';
+import { withInheritedSuffix } from '@/components/share/shareOptions';
 import type { Collaborator } from '@/services/document.service';
 
 const baseCollab: Collaborator = {
@@ -88,10 +88,105 @@ describe('AccessDropdown', () => {
       document.removeEventListener('keydown', outerOnKey);
     }
   });
+
+  it('renders the suffix beside the option label and exposes it to screen readers', () => {
+    render(
+      <AccessDropdown
+        value="VIEW"
+        options={withInheritedSuffix(
+          [
+            { value: 'VIEW', label: 'Can view' },
+            { value: 'EDIT', label: 'Can edit', description: 'Can edit and manage sharing' },
+          ],
+          'EDIT'
+        )}
+        onChange={() => {}}
+      />
+    );
+
+    // The closed trigger stays clean without the inherited suffix.
+    fireEvent.click(screen.getByRole('button', { name: 'Can view' }));
+    const option = screen.getByRole('option', { name: 'Can edit (inherited)' });
+    expect(option).toHaveTextContent('Can edit');
+    expect(option).toHaveTextContent('(inherited)');
+    // The description is not folded into the accessible name.
+    expect(option).toHaveTextContent('Can edit and manage sharing');
+  });
+
+  it('keeps compact 13px defaults for settings callers and applies 14px styling only with size="md"', () => {
+    const { rerender } = render(
+      <AccessDropdown
+        value="VIEW"
+        options={[{ value: 'VIEW', label: 'Can view', description: 'Read only' }]}
+        onChange={() => {}}
+        muted
+      />
+    );
+
+    const smTrigger = screen.getByRole('button', { name: 'Can view' });
+    expect(smTrigger).toHaveClass('text-[13px]', 'px-2', 'py-1', 'text-muted-foreground/80');
+
+    rerender(
+      <AccessDropdown
+        value="VIEW"
+        options={[{ value: 'VIEW', label: 'Can view', description: 'Read only' }]}
+        onChange={() => {}}
+        size="md"
+        inRow
+        muted
+      />
+    );
+
+    const mdTrigger = screen.getByRole('button', { name: 'Can view' });
+    expect(mdTrigger).toHaveClass(
+      'text-[14px]',
+      'pl-1.5',
+      'pr-1.5',
+      'py-0.5',
+      'text-muted-foreground'
+    );
+  });
+
+  it('renders a read-only label, falls back to the raw value, and stops row clicks only in a row', () => {
+    const parentClick = jest.fn();
+    const { rerender } = render(
+      <div onClick={parentClick}>
+        <AccessDropdown
+          value={'CUSTOM' as never}
+          options={[]}
+          onChange={() => {}}
+          readOnly
+          inRow
+          size="md"
+        />
+      </div>
+    );
+
+    const customLabel = screen.getByText('CUSTOM');
+    expect(customLabel.parentElement).toHaveClass('text-[14px]', 'pl-1.5', 'pr-1.5', 'py-0.5');
+    fireEvent.click(customLabel);
+    expect(parentClick).not.toHaveBeenCalled();
+
+    rerender(
+      <div onClick={parentClick}>
+        <AccessDropdown
+          value="VIEW"
+          options={[{ value: 'VIEW', label: 'Can view' }]}
+          onChange={() => {}}
+          readOnly
+        />
+      </div>
+    );
+
+    const viewLabel = screen.getByText('Can view');
+    expect(viewLabel.parentElement).toHaveClass('text-[13px]', 'px-2', 'py-1');
+    fireEvent.click(viewLabel);
+    expect(parentClick).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('getCollaboratorRowOptions', () => {
-  it('offers Inherit without a divider and separates No access', () => {
+  it('labels the matching level (inherited), offers Inherit, and separates No access', () => {
     const options = getCollaboratorRowOptions({
       ...baseCollab,
       inherited: false,
@@ -100,12 +195,30 @@ describe('getCollaboratorRowOptions', () => {
       inheritedAccessLevel: 'EDIT',
     });
 
+    const edit = options.find((o) => o.value === 'EDIT');
     const inherit = options.find((o) => o.value === 'INHERIT');
     const noAccess = options.find((o) => o.value === 'NO_ACCESS');
-    expect(inherit?.label).toBe('Inherit from Parent Wiki (can edit)');
-    expect(inherit?.dividerBefore).toBe(false);
+    expect(edit?.suffix).toBe('inherited');
+    expect(inherit).toEqual({
+      value: 'INHERIT',
+      label: 'Inherit from Parent Wiki (can edit)',
+      dividerBefore: false,
+    });
     expect(noAccess?.dividerBefore).toBe(true);
     expect(noAccess?.isDestructive).toBe(true);
+  });
+
+  it('labels the inherited level on an overridden No access row', () => {
+    const options = getCollaboratorRowOptions({
+      ...baseCollab,
+      accessLevel: 'NO_ACCESS',
+      inherited: false,
+      inheritedFromId: 'p-1',
+      inheritedAccessLevel: 'EDIT',
+    });
+
+    expect(options.find((o) => o.value === 'EDIT')?.suffix).toBe('inherited');
+    expect(options.find((o) => o.value === 'NO_ACCESS')?.suffix).toBeUndefined();
   });
 
   it('separates No access for inherited and direct rows', () => {
@@ -117,10 +230,6 @@ describe('getCollaboratorRowOptions', () => {
     expect(
       getCollaboratorRowOptions(baseCollab).find((o) => o.value === 'NO_ACCESS')?.dividerBefore
     ).toBe(true);
-  });
-
-  it('normalizes titles to single spaces', () => {
-    expect(normalizeTitle('  Parent   Wiki ')).toBe('Parent Wiki');
   });
 
   it('offers Owner for a page-level grant', () => {
@@ -139,15 +248,13 @@ describe('getCollaboratorRowOptions', () => {
     expect(revokeOptions[0].dividerBefore).toBe(true);
   });
 
-  it('keeps Inherit and No access apart on an override row', () => {
+  it('offers no suffix on a direct row without an inherited source', () => {
     const options = getCollaboratorRowOptions({
       ...baseCollab,
       inherited: false,
-      inheritedFromId: 'p-1',
-      inheritedFromTitle: 'Parent Wiki',
-      inheritedAccessLevel: 'EDIT',
+      inheritedFromId: null,
+      inheritedAccessLevel: null,
     });
-    expect(options.some((o) => o.value === 'INHERIT')).toBe(true);
-    expect(options.some((o) => o.value === 'NO_ACCESS')).toBe(true);
+    expect(options.every((o) => o.suffix === undefined)).toBe(true);
   });
 });

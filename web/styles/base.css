@@ -21,6 +21,13 @@
   }
 }
 
+/* Shared keyboard-focus outline, used as `focus-visible:nd-focus-outline`
+   or `focus-within:nd-focus-outline` across pickers, share popover, and Badge. */
+@utility nd-focus-outline {
+  outline: var(--nd-focus-outline-width) solid var(--nd-focus-outline-color);
+  outline-offset: var(--nd-focus-outline-offset);
+}
+
 /* Scrollbars Style */
 @media (prefers-color-scheme: dark) {
   html:not([data-theme='light']):not([data-theme='dark']) * {

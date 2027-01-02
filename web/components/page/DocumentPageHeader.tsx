@@ -15,7 +15,7 @@ const ACTION_BUTTON_CLASS_NAME = `
   text-[13px] font-medium text-muted-foreground
   transition-colors duration-150 cursor-pointer
   hover:bg-[var(--nd-toolbar-hover-bg)] hover:text-foreground
-  focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring
+  focus-visible:nd-focus-outline
 `;
 
 export interface DocumentPageHeaderProps {
@@ -128,7 +128,7 @@ export function DocumentPageHeader({
                   -ml-1 inline-flex items-center justify-center rounded-lg p-1
                   transition-colors duration-150
                   disabled:cursor-default cursor-pointer
-                  focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring
+                  focus-visible:nd-focus-outline
                 "
               >
                 <PageIcon icon={icon} size={72} accessToken={accessToken} />
