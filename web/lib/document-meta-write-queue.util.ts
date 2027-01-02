@@ -1,12 +1,12 @@
 /**
- * Per-document ordering for page-width/meta PATCHes.
+ * Per-document ordering for metadata PATCHes (icon/cover and page-width).
  *
- * Direct page-width writes (`useDocumentPageWidth`) may run concurrently while
- * no replay is active, and must still enter the network layer synchronously on
- * click so back-to-back toggles before React commits keep their order. Replay
- * submissions (`useYjsPersistence`) must not overlap an in-flight direct PATCH,
- * and once a replay is queued/active every later direct write and replay must
- * serialize behind it.
+ * Direct metadata writes (`useDocumentIconCover`, `useDocumentPageWidth`) may
+ * run concurrently while no replay is active, and must still enter the network
+ * layer synchronously on click so back-to-back edits before React commits keep
+ * their order. Replay submissions (`useYjsPersistence`) must not overlap an
+ * in-flight direct PATCH, and once a replay is queued/active every later direct
+ * write and replay must serialize behind it.
  */
 
 interface DocumentMetaWriteState {
@@ -99,16 +99,13 @@ function enqueueSerialTask<T>(
 }
 
 /**
- * Runs a direct page-width PATCH for `documentId`.
+ * Runs a direct metadata PATCH (icon/cover, page width) for `documentId`.
  *
  * When no replay is queued/active `write` is invoked synchronously and may run
  * concurrently with other direct writes. Once a replay is queued/active this
  * write serializes behind it (and behind any earlier queued work).
  */
-export function runDirectPageWidthWrite<T>(
-  documentId: string,
-  write: () => T | Promise<T>
-): Promise<T> {
+export function runDirectMetaWrite<T>(documentId: string, write: () => T | Promise<T>): Promise<T> {
   const state = getState(documentId);
   if (state.serialTail !== null || state.serialPending > 0) {
     return enqueueSerialTask(documentId, state, write, false);
@@ -137,11 +134,19 @@ export function runDirectPageWidthWrite<T>(
   );
 }
 
+/** Backward-compatible alias for `runDirectMetaWrite`. */
+export function runDirectPageWidthWrite<T>(
+  documentId: string,
+  write: () => T | Promise<T>
+): Promise<T> {
+  return runDirectMetaWrite(documentId, write);
+}
+
 /**
  * Runs a replay metadata PATCH/submission for `documentId`.
  *
- * Waits for active direct page-width writes to settle, then runs serialized
- * with every other replay and every direct write queued after the replay.
+ * Waits for active direct metadata writes to settle, then runs serialized with
+ * every other replay and every direct write queued after the replay.
  */
 export function runReplayMetaWrite<T>(documentId: string, write: () => T | Promise<T>): Promise<T> {
   const state = getState(documentId);

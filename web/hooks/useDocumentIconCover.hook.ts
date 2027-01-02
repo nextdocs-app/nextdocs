@@ -17,11 +17,15 @@ import {
   persistMetaWrite,
   revertIconCoverInYjs,
 } from '@/lib/document-meta-sync.util';
+import { runDirectMetaWrite } from '@/lib/document-meta-write-queue.util';
 import { dispatchDocumentMetaUpdated } from '@/lib/document-meta-event.util';
 import {
+  acknowledgePendingSyncEdits,
+  clearPendingIconCoverPatch,
   incrementPendingSyncEdits,
   mergePendingIconCoverPatch,
   readPendingIconCoverPatch,
+  type PendingIconCoverPatch,
 } from '@/lib/offline-sync.util';
 import { isReadOnlyAccessLevel } from '@/lib/realtime.util';
 import type { AppDispatch } from '@/stores/store';
@@ -216,10 +220,52 @@ export function useDocumentIconCover(deps: DocumentIconCoverDeps) {
         ...('icon' in rawPatch ? { icon: updatedMeta.icon ?? null } : {}),
         ...('cover' in rawPatch ? { cover: updatedMeta.cover ?? null } : {}),
       });
+      // Snapshot the queued patch before the direct PATCH starts so a later
+      // success can tell the older queued copy apart from a newer edit merged
+      // while this request was in flight.
+      const queuedPatchAtStart = readPendingIconCoverPatch(resolvedDocumentId);
+      // Reconcile inside the serialized direct write, before releasing the
+      // replay barrier: a replay waiting for active direct writes to drain must
+      // see a stale field already cleared instead of replaying the older value.
+      const reconcileStaleQueuedFields = () => {
+        const queuedNow = readPendingIconCoverPatch(resolvedDocumentId);
+        if (!queuedNow) {
+          return;
+        }
+        const staleFields: PendingIconCoverPatch = {};
+        if (
+          'icon' in patch &&
+          queuedNow.icon !== undefined &&
+          queuedPatchAtStart?.icon !== undefined &&
+          JSON.stringify(queuedNow.icon) === JSON.stringify(queuedPatchAtStart.icon)
+        ) {
+          staleFields.icon = queuedNow.icon;
+        }
+        if (
+          'cover' in patch &&
+          queuedNow.cover !== undefined &&
+          queuedPatchAtStart?.cover !== undefined &&
+          JSON.stringify(queuedNow.cover) === JSON.stringify(queuedPatchAtStart.cover)
+        ) {
+          staleFields.cover = queuedNow.cover;
+        }
+        if (staleFields.icon === undefined && staleFields.cover === undefined) {
+          return;
+        }
+        if (clearPendingIconCoverPatch(resolvedDocumentId, staleFields)) {
+          acknowledgePendingSyncEdits(resolvedDocumentId);
+        }
+      };
       const remoteWrite = cloudToken
-        ? documentService.updateCloudIconCover(resolvedDocumentId, patch, cloudToken)
+        ? runDirectMetaWrite(resolvedDocumentId, async () => {
+            await documentService.updateCloudIconCover(resolvedDocumentId, patch, cloudToken);
+            reconcileStaleQueuedFields();
+          })
         : route.canPublic
-          ? documentService.updatePublicIconCover(resolvedDocumentId, patch)
+          ? runDirectMetaWrite(resolvedDocumentId, async () => {
+              await documentService.updatePublicIconCover(resolvedDocumentId, patch);
+              reconcileStaleQueuedFields();
+            })
           : null;
 
       persistMetaWrite({

@@ -1,6 +1,7 @@
 import {
   getDocumentMetaWriteQueueSize,
   resetDocumentMetaWriteQueuesForTests,
+  runDirectMetaWrite,
   runDirectPageWidthWrite,
   runReplayMetaWrite,
 } from '../../../lib/document-meta-write-queue.util';
@@ -25,7 +26,52 @@ beforeEach(() => {
   resetDocumentMetaWriteQueuesForTests();
 });
 
+afterEach(() => {
+  resetDocumentMetaWriteQueuesForTests();
+});
+
 describe('document meta write queue', () => {
+  it('invokes generic direct meta writes synchronously and allows concurrency when idle', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    const writeFirst = jest.fn(() => first.promise);
+    const writeSecond = jest.fn(() => second.promise);
+
+    const p1 = runDirectMetaWrite('doc-meta', writeFirst);
+    const p2 = runDirectMetaWrite('doc-meta', writeSecond);
+
+    expect(writeFirst).toHaveBeenCalledTimes(1);
+    expect(writeSecond).toHaveBeenCalledTimes(1);
+
+    first.resolve();
+    second.resolve();
+    await expect(Promise.all([p1, p2])).resolves.toEqual([undefined, undefined]);
+    expect(getDocumentMetaWriteQueueSize()).toBe(0);
+  });
+
+  it('queues a generic direct meta write behind an active replay', async () => {
+    const replay = deferred<void>();
+    const direct = deferred<void>();
+    const replayWrite = jest.fn(() => replay.promise);
+    const directWrite = jest.fn(() => direct.promise);
+
+    const replayPromise = runReplayMetaWrite('doc-meta', replayWrite);
+    const directPromise = runDirectMetaWrite('doc-meta', directWrite);
+
+    await flushMicrotasks();
+    expect(replayWrite).toHaveBeenCalledTimes(1);
+    expect(directWrite).not.toHaveBeenCalled();
+
+    replay.resolve();
+    await expect(replayPromise).resolves.toBeUndefined();
+    await flushMicrotasks();
+    expect(directWrite).toHaveBeenCalledTimes(1);
+
+    direct.resolve();
+    await expect(directPromise).resolves.toBeUndefined();
+    expect(getDocumentMetaWriteQueueSize()).toBe(0);
+  });
+
   it('invokes direct writes synchronously and allows concurrent direct writes when idle', async () => {
     const first = deferred<void>();
     const second = deferred<void>();

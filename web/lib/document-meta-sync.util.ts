@@ -4,7 +4,11 @@ import { isConnectivityError, isUnauthorizedError } from '@/lib/cloud-connectivi
 import type { DocumentAccessLevel } from '@/services/document.service';
 import type { DocumentPageWidth } from '@/types/document.types';
 
-export { runDirectPageWidthWrite, runReplayMetaWrite } from '@/lib/document-meta-write-queue.util';
+export {
+  runDirectMetaWrite,
+  runDirectPageWidthWrite,
+  runReplayMetaWrite,
+} from '@/lib/document-meta-write-queue.util';
 
 // Yjs-shared document meta: the `meta` map carries the live title
 // (key `title`), the page icon/cover JSON strings (keys `icon`/`cover`), and
